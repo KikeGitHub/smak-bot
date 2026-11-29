@@ -490,12 +490,12 @@
       const matchedCity = hondurasCities.find(c => c.keys.some(k => cleanText.includes(k)));
       const hasDeliveryContext = ["envio", "envios", "entrega", "entregas", "cobertura", "llegan", "mandan", "vienen", "hacen envios", "a domicilio", "hasta"].some(w => cleanText.includes(w)) || cleanText.startsWith("a ") || cleanText.includes(" en ");
       if (matchedCity && hasDeliveryContext) {
-        return `🚚 **Cobertura de Envíos en ${matchedCity.name}:**\n\n¡Sí! Realizamos envíos directos a domicilio a **${matchedCity.name}** y sus alrededores a través de **Cargo Expreso**.\n\n• 🆓 **Costo de envío:** ¡Completamente **GRATIS** a cualquier parte de Honduras!\n• ⏱️ **Tiempo de entrega:** 1 a 2 días hábiles (en Tegucigalpa y San Pedro Sula podemos coordinar entrega el mismo día si confirmas temprano; el motorista siempre te llamará antes de llegar).\n• 💵 **Pago seguro:** Cancelas en efectivo **contra entrega** al recibir tu paquete en la puerta de tu casa o negocio (o retiro en la agencia de Cargo Expreso de ${matchedCity.name} si lo prefieres).\n\n¿Por qué producto deseas consultar o preparar tu pedido?`;
+        return `🚚 **Cobertura de Envíos en ${matchedCity.name}:**\n\n¡Sí! Realizamos envíos directos a domicilio a **${matchedCity.name}** y sus alrededores a través de **Cargo Expreso**.\n\n• 🆓 **Costo de envío:** ¡Completamente **GRATIS** a cualquier parte de Honduras!\n• ⏱️ **Tiempo de entrega:** 1 a 2 días hábiles (en Tegucigalpa y San Pedro Sula podemos coordinar entrega el mismo día si confirmas temprano; el motorista siempre te llamará antes de llegar).\n• 💵 **Pago seguro:** Pagas en efectivo **contra entrega** al recibir tu paquete en la puerta de tu casa o negocio (o retiro en la agencia de Cargo Expreso de ${matchedCity.name} si lo prefieres).\n\n¿Por qué producto deseas consultar o preparar tu pedido?`;
       }
 
       // 6. Costo de envío general
       if (["costo de envio", "cuanto cobran", "cuanto vale el envio", "precio del envio", "cobran envio", "cobran el envio", "el envio es gratis", "flete", "flete gratis", "cuanto cobran de flete", "cobran por traerlo", "hay que pagar envio", "el envio tiene costo"].some(t => cleanText.includes(t))) {
-        return `🚚 **Costo de Envío:** ¡El envío es **completamente gratuito** a cualquier parte del país! Solo cancelas el valor del producto al recibirlo en efectivo contra entrega.`;
+        return `🚚 **Costo de Envío:** ¡El envío es **completamente gratuito** a cualquier parte del país! Solo pagas el valor del producto al recibirlo en efectivo contra entrega.`;
       }
 
       // 7. Garantía
@@ -1110,7 +1110,7 @@
       const tokens = tokenize(rawText);
 
       if (!cleanText) {
-        return { text: "¡Hola! ¿En qué puedo ayudarte hoy sobre nuestro catálogo de muebles y equipamiento?" };
+        return { text: "Hola, ¿en qué puedo ayudarte?" };
       }
 
       // 1. Checkout conversacional
@@ -1616,7 +1616,7 @@
       // 13. Tiempos de Entrega y Envíos
       if (matchesConcept(tokens, "envio") || cleanText.includes("tiempo") || cleanText.includes("cuanto tardan")) {
         return {
-          text: `🚚 **Información de Envíos en Honduras**:\n\n• **Tegucigalpa y San Pedro Sula:** 1 a 2 días hábiles (entrega el mismo día si ordenas temprano).\n• **Resto del país:** 2 a 3 días hábiles a través de Cargo Expreso a domicilio.\n💵 **Pago seguro:** Cancelas en efectivo **contra entrega** al recibir el producto en tu puerta.`
+          text: `🚚 **Información de Envíos en Honduras**:\n\n• **Tegucigalpa y San Pedro Sula:** 1 a 2 días hábiles (entrega el mismo día si ordenas temprano).\n• **Resto del país:** 2 a 3 días hábiles a través de Cargo Expreso a domicilio.\n💵 **Pago seguro:** Pagas en efectivo **contra entrega** al recibir el producto en tu puerta.`
         };
       }
 
@@ -1652,7 +1652,7 @@
       // 17. Saludos
       if (tokens.some(t => ["hola", "buenas", "buen", "dia", "tardes", "noches"].includes(t))) {
         return {
-          text: `¡Hola! 👋 Qué gusto saludarte.\n\nSoy el asistente virtual de **SMAK Honduras**. ¿En qué puedo orientarte hoy?\n\n• Ver productos destacados (*"ver catálogo"*)\n• Consultar stock y colores (*"¿Qué colores hay de la silla gamer?"*)\n• Medidas y materiales (*"¿Qué medidas tiene el escritorio?"*)\n• Tiempos de entrega y compra contra entrega.`
+          text: "Hola, ¿en qué puedo ayudarte?"
         };
       }
 

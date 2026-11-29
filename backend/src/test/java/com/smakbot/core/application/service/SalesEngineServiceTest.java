@@ -185,7 +185,7 @@ class SalesEngineServiceTest {
 
         assertNotNull(reply);
         assertNotNull(reply.text());
-        assertTrue(reply.text().contains("¡Hola!") || reply.text().contains("Bienvenido") || reply.text().contains("Muebles"),
+        assertTrue(reply.text().contains("Hola") || reply.text().contains("¡Hola!") || reply.text().contains("Bienvenido") || reply.text().contains("Muebles"),
                 "Debe saludar cortésmente");
         assertEquals(CheckoutStep.IDLE, reply.step());
     }
@@ -920,5 +920,115 @@ class SalesEngineServiceTest {
                 "Debe indicar transparentemente que no cuenta con fotos disponibles: " + rNoPic.text());
         assertFalse(rNoPic.text().toLowerCase().contains("aquí tienes la foto") || rNoPic.text().toLowerCase().contains("aqui tienes la foto"),
                 "PROHIBIDO prometer 'aquí tienes la foto' si no hay fotos: " + rNoPic.text());
+    }
+
+    @Test
+    @DisplayName("Saludo inicial: Debe ser breve y sencillo ('Hola, ¿en qué puedo ayudarte?') sin textos largos de catálogo")
+    void testPureGreetingIsBriefAndSimple() {
+        when(productRepo.findActiveByTenant("tenant-hn-muebles")).thenReturn(List.of(wynnChair));
+
+        BotReply r1 = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, "client-greeting-1", "Hola", null
+        ));
+        assertEquals("Hola, ¿en qué puedo ayudarte?", r1.text().trim());
+
+        BotReply r2 = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, "client-greeting-2", "Buenas tardes", null
+        ));
+        assertEquals("Hola, ¿en qué puedo ayudarte?", r2.text().trim());
+    }
+
+    @Test
+    @DisplayName("Políticas de pago: 'cancelas' debe reemplazarse siempre por 'pagas' para evitar confusión")
+    void testCancelasReplacedWithPagas() {
+        String original = "El envío es completamente gratuito a cualquier parte del país. Solo cancelas el valor del producto al recibirlo en efectivo.";
+        String sanitized = HondurasDeliveryPolicy.sanitizeCustomerReply(original);
+        assertFalse(sanitized.toLowerCase().contains("cancelas"), "No debe contener 'cancelas'");
+        assertTrue(sanitized.toLowerCase().contains("pagas"), "Debe contener 'pagas'");
+    }
+
+    @Test
+    @DisplayName("Google Maps: Enlace maps.app.goo.gl en paso ADDRESS debe resolverse y avanzar al paso PHONE")
+    void testGoogleMapsLinkInAddressStepAdvancesToPhone() {
+        when(productRepo.findActiveByTenant("tenant-hn-muebles")).thenReturn(List.of(wynnChair));
+
+        // 1. Iniciar checkout con producto y cantidad explícita (1 unidad)
+        salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, "client-maps-1", "Quiero comprar 1 silla Wynn", null
+        ));
+
+        // 2. Proporcionar nombre -> avanza a ADDRESS
+        salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, "client-maps-1", "Carlos Mendoza", null
+        ));
+
+        // 3. Enviar enlace de Google Maps en paso ADDRESS -> avanza a PHONE
+        BotReply rMaps = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, "client-maps-1",
+                "maps.app.goo.gl\nhttps://www.google.com/maps/place/CITYGYM/@15.8465108,-87.9385469,17z", null
+        ));
+
+        // Debe avanzar a PHONE con la dirección registrada
+        assertEquals(CheckoutStep.PHONE, rMaps.step(), "Debe avanzar a PHONE tras recibir enlace Google Maps");
+        assertNotNull(rMaps.orderDraft(), "El borrador debe existir");
+        assertNotNull(rMaps.orderDraft().address, "La dirección debe haberse poblado");
+        assertTrue(rMaps.orderDraft().address.contains("Puerto Cortés") || rMaps.orderDraft().address.contains("GPS"),
+                "La dirección debe contener datos geográficos resueltos: " + rMaps.orderDraft().address);
+        assertTrue(rMaps.text().toLowerCase().contains("telef") || rMaps.text().toLowerCase().contains("número"),
+                "Debe solicitar el teléfono para continuar");
+    }
+
+    @Test
+    @DisplayName("Factura RTN: Al ingresar RTN válido NO debe autoconfirmar; debe mostrar paso CONFIRM con botones y esperar confirmación explícita")
+    void testInvoiceRtnFlowShowsConfirmStepWithButtonsBeforeFinalizing() {
+        when(productRepo.findActiveByTenant("tenant-hn-muebles")).thenReturn(List.of(wynnChair));
+
+        // 1. Iniciar compra con cantidad explícita (1 unidad)
+        salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, "client-rtn-1", "Quiero comprar 1 silla Wynn", null
+        ));
+        // 2. Nombre -> avanza a ADDRESS
+        salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, "client-rtn-1", "Jun Perez", null
+        ));
+        // 3. Dirección -> avanza a PHONE
+        salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, "client-rtn-1", "Barrio El Centro, 3ra calle, San Pedro Sula", null
+        ));
+        // 4. Teléfono -> Llega a CONFIRM
+        BotReply rPreConfirm = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, "client-rtn-1", "9800-8559", null
+        ));
+        assertEquals(CheckoutStep.CONFIRM, rPreConfirm.step(), "Debe estar en paso CONFIRM con botones listos");
+
+        // 5. Cliente solicita factura
+        BotReply rAskInvoice = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, "client-rtn-1", "Quiero factura", null
+        ));
+        assertEquals(CheckoutStep.INVOICE_RTN, rAskInvoice.step(), "Debe pedir el RTN");
+
+        // 6. Cliente envía RTN válido de 14 dígitos -> solicita razón social o nombre para la factura
+        BotReply rRtnSent = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, "client-rtn-1", "08011990123456", null
+        ));
+        assertEquals(CheckoutStep.INVOICE_BUSINESS_NAME, rRtnSent.step(), "Debe solicitar la razón social para la factura con RTN");
+
+        // 7. Cliente envía Nombre o Razón Social -> avanza a CONFIRM mostrando el resumen con RTN y los botones [Confirmar] / [Modificar]
+        BotReply rBiz = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, "client-rtn-1", "Jun Perez", null
+        ));
+
+        // Verificación clave: NO debe auto-confirmar la orden en este turno. Debe devolver paso CONFIRM para mostrar los botones
+        assertEquals(CheckoutStep.CONFIRM, rBiz.step(), "El paso retornado debe ser CONFIRM para que se muestren los botones [Confirmar] / [Modificar]");
+        assertNull(rBiz.confirmedOrder(), "La orden no debe estar finalizada en BD todavía");
+        assertTrue(rBiz.text().contains("08011990123456"), "El resumen debe incluir el RTN: " + rBiz.text());
+
+        // 8. Cliente confirma formalmente con el botón o texto Confirmar
+        BotReply rFinal = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, "client-rtn-1", "Confirmar", null
+        ));
+        assertEquals(CheckoutStep.IDLE, rFinal.step(), "Una vez confirmado formalmente, finaliza a IDLE");
+        assertNotNull(rFinal.confirmedOrder(), "La orden debe quedar registrada en BD");
+        assertEquals("08011990123456", rFinal.confirmedOrder().rtn(), "El RTN debe guardarse en la orden");
     }
 }

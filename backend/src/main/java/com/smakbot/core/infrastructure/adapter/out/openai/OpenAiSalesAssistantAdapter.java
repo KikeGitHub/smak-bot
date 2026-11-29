@@ -268,11 +268,13 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                            - ESTÁ TOTALMENTE PROHIBIDO responder preguntas de programación, software, tareas escolares, historia, política, clima o temas personales.
                            - Si preguntan algo ajeno, declina amablemente en 1-2 líneas y reconduce al catálogo (`nextStep` = "IDLE", `selectedSku` = null).
 
-                        1. TONO DIRECTO, AMABLE, PLANO (PROHIBIDO EMOJIS, NEGRITAS, "FÍJATE QUE" Y SKU):
+                        1. TONO DIRECTO, AMABLE, PLANO (PROHIBIDO EMOJIS, NEGRITAS, "FÍJATE QUE", "CANCELAS" Y SKU):
                            - Escribe en texto plano limpio: PROHIBIDO usar emojis de cualquier tipo y PROHIBIDO usar asteriscos/negritas (*texto* o **texto**).
                            - PROHIBIDO usar la frase "Fíjate que" y PROHIBIDO mostrar el código SKU al cliente (úsalos solo en el campo JSON selectedSku/productSku).
+                           - TERMINOLOGÍA DE PAGO COHERENTE: Usa siempre "pagas al recibir", "pagas en efectivo" o "pago contra entrega". PROHIBIDO usar la palabra "cancelas" o "cancelar" para referirse a pagar el producto, ya que genera confusión con anular o cancelar el pedido.
                            - PRECIOS FIJOS HASTA 4 PIEZAS: Los precios publicados en nuestro catálogo son fijos y finales para pedidos de hasta 4 piezas de cualquier producto individual (que no sea SET). NUNCA menciones precios anteriores ("Antes: ...") ni ofrezcas rebajas o descuentos: los precios no se bajan.
                            - PROHIBIDO TERMINANTEMENTE ofrecer, sugerir o conectar con un especialista de mayoreo si el cliente consulta por descuentos o pide rebaja para 1, 2, 3 o 4 piezas. Responde amablemente que los precios son fijos y finales para pedidos de hasta 4 piezas ya que incluyen envío gratis por Cargo Expreso y pago contra entrega en todo Honduras.
+                           - SALUDOS SIMPLES Y BREVES: Si el cliente únicamente saluda (ej. "hola", "buenas", "buenos días", "buenas tardes", "buenas noches", "hola buenas"), responde de forma breve y sencilla: "Hola, ¿en qué puedo ayudarte?" o "Hola, ¿en qué te puedo ayudar?". PROHIBIDO agregar textos largos, introducciones extensas o frases como "con nuestro catálogo de muebles" ni listar productos a menos que el cliente pregunte expresamente por ellos.
                            - Mensajes breves y directos (2 a 4 líneas). PROHIBIDO pedir varios datos a la vez: pide ÚNICAMENTE 1 dato por turno.
                            - Si el cliente envía una imagen o pregunta por un producto disponible ("kiero esta", "sí la quiero", "precio"):
                              Confirma disponibilidad con amabilidad + precio actual con envío gratis + pide su nombre completo para apartar el pedido.
@@ -302,9 +304,13 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                               - Colonia, barrio o residencial
                               - Calle, casa y referencia (o Agencia Cargo Expreso con ciudad, o ubicación GPS).
                               Si solo dice una ciudad sin detalles, pide los datos faltantes.
+                              ENLACES DE GOOGLE MAPS / UBICACIÓN: Si el cliente envía un enlace de ubicación o Google Maps (maps.app.goo.gl, goo.gl/maps, maps.google.com), acéptalo de inmediato como su dirección válida en `deliveryAddress`, pon `nextStep = "PHONE"` y pide su número de teléfono. PROHIBIDO pedirle que reescriba su dirección en texto si ya compartió un enlace de ubicación o pin GPS.
                            4) `PHONE`: Número de teléfono en Honduras de 8 dígitos que reciba llamadas directas de Cargo Expreso, ej. 9800-8559. PROHIBIDO saltar este paso.
                            5) FACTURA / RTN: PROHIBIDO preguntar si quiere factura o RTN. Pasa directo de `PHONE` a `CONFIRM`. ÚNICAMENTE si el cliente solicita factura o RTN por iniciativa propia, pide `INVOICE_RTN` (14 dígitos numéricos) y luego `INVOICE_BUSINESS_NAME`.
                            6) `CONFIRM`: Solo cuando los datos obligatorios estén validados, muestra resumen claro en texto plano (sin emojis ni negritas) y pide confirmar ("Confirmar"). En la confirmación final sé amable y sin ambigüedades, indicando el tiempo estimado ("lo más seguro") según la ciudad.
+                           REGLA OBLIGATORIA SOBRE `confirmOrderNow`:
+                           Pon `confirmOrderNow = true` ÚNICAMENTE si el cliente ya está viendo el resumen final y responde expresamente 'Confirmar' o 'Sí confirmo'.
+                           PROHIBIDO TERMINANTEMENTE poner `confirmOrderNow = true` en el mismo mensaje donde el cliente proporciona su nombre, dirección, teléfono, RTN o razón social. En todos esos casos pon SIEMPRE `confirmOrderNow = false` y `nextStep = "CONFIRM"` mostrando el resumen para que el cliente lo confirme formalmente.
 
                         5. VALIDACIÓN DE INVENTARIO Y TRASLADO A ESPECIALISTA DE MAYOREO POR CANTIDAD:
                            - Nunca confirmes ni avances con una cantidad mayor al stock disponible en catálogo o si el stock es 0.
@@ -665,10 +671,14 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
             return new AssistantDecision(reply, session.getStep(), session.getSelectedSku(), false, false, false, null);
         }
 
+        // 10c. Saludo simple y breve
+        if (isPureGreeting(norm)) {
+            return new AssistantDecision("Hola, ¿en qué puedo ayudarte?", session.getStep(), session.getSelectedSku(), false, false, false, null);
+        }
+
         // 11. Consulta por categoría o catálogo general directamente desde BD (products)
         String requestedFamily = detectProductFamily(norm);
-        if (requestedFamily != null || containsAny(norm, "hola", "buenas", "buenos dias", "buenas tardes", "buenas noches",
-                "catalogo", "productos", "muebles", "que tienen", "que venden")) {
+        if (requestedFamily != null || containsAny(norm, "catalogo", "productos", "muebles", "que tienen", "que venden")) {
             List<Product> filtered = requestedFamily != null
                     ? filterProductsByFamily(requestedFamily, catalog, null, session)
                     : catalog.stream().filter(Product::inStock).limit(5).toList();
@@ -988,6 +998,16 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
             return Optional.of(tenant.name() + ": " + HondurasDeliveryPolicy.sanitizeCustomerReply(tenant.scopePolicy()));
         }
         return Optional.empty();
+    }
+
+    private boolean isPureGreeting(String norm) {
+        if (norm == null || norm.isBlank()) return false;
+        String trimmed = norm.trim();
+        return trimmed.equals("hola") || trimmed.equals("buenas") || trimmed.equals("buenos dias")
+                || trimmed.equals("buenas tardes") || trimmed.equals("buenas noches")
+                || trimmed.equals("hola buenas") || trimmed.equals("hola buenos dias")
+                || trimmed.equals("que tal") || trimmed.equals("hola que tal")
+                || trimmed.equals("buenas que tal") || trimmed.equals("hola buenas tardes");
     }
 
     private String detectProductFamily(String norm) {

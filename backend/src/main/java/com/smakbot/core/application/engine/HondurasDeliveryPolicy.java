@@ -277,6 +277,20 @@ public final class HondurasDeliveryPolicy {
         text = text.replaceAll("(?i)(?:si\\s+(?:deseas|gustas|quieres),?\\s*)?(?:puedo\\s+(?:ayudarte\\s+a\\s+|te\\s+puedo\\s+)?|voy\\s+a\\s+)?(?:conectar|conectarte|canalizar|canalizarte|comunicar|comunicarte)(?:\\s+con)?\\s+(?:un\\s+)?especialista\\s+de\\s+mayoreo\\s+para[^.!?]*[1-4]\\s+(?:sillas?|unidades?|piezas?|sets?)[^.!?]*[.!?]?(?:\\s*¿(?:te\\s+gustar[ií]a|deseas)\\s+proceder\\?)?", "");
         text = text.replaceAll("(?i)(?:si deseas,?\\s*)?(?:puedo ayudarte a\\s+)?canalizar(?:te)? a mayoreo para [1-4]\\s+(?:sillas?|unidades?|piezas?)\\.?\\s*(?:¿te gustar[ií]a proceder\\?)?", "");
 
+        // 4d. Simplificar saludos excesivamente largos
+        text = text.replaceAll("(?i)^hola,?\\s*¿en\\s+qu[eé]\\s+puedo\\s+ayudarte\\s+hoy\\s+(?:con\\s+nuestro\\s+cat[aá]logo(?:\\s+de\\s+muebles)?|sobre\\s+nuestros\\s+productos|con\\s+nuestros\\s+servicios)\\??", "Hola, ¿en qué puedo ayudarte?");
+
+        // 4e. Reemplazar 'cancelas' / 'cancela' referidos a pago por 'pagas' / 'paga'
+        text = text.replaceAll("(?i)\\b(?:solo\\s+)?cancelas\\s+el\\s+valor\\b", "solo pagas el valor");
+        text = text.replaceAll("(?i)\\bcancelas\\s+el\\s+valor\\s+del\\s+producto\\b", "pagas el valor del producto");
+        text = text.replaceAll("(?i)\\b(?:solo\\s+)?cancelas\\s+al\\s+recibir(?:lo)?\\b", "solo pagas al recibirlo");
+        text = text.replaceAll("(?i)\\bSolo\\s+cancelas\\b", "Solo pagas");
+        text = text.replaceAll("(?i)\\bsolo\\s+cancelas\\b", "solo pagas");
+        text = text.replaceAll("(?i)\\bcancelas\\s+en\\s+efectivo\\b", "pagas en efectivo");
+        text = text.replaceAll("(?i)\\bcancela\\s+en\\s+efectivo\\b", "paga en efectivo");
+        text = text.replaceAll("(?i)\\bcancelas\\s+al\\s+recibir\\b", "pagas al recibir");
+        text = text.replaceAll("(?i)\\bse\\s+cancela\\s+al\\s+recibir(?:lo)?\\b", "se paga al recibir");
+
         // 5. Normalizar espacios huérfanos por la limpieza sin destruir saltos de línea
         text = text.replaceAll("[ \\t]{2,}", " ");
         text = text.replaceAll(" +([.,!?:;])", "$1");

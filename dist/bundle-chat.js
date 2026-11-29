@@ -805,7 +805,7 @@
             "cuanto se paga de flete",
             "es gratis el envio"
           ],
-          "response": "\u{1F69A} **Costo de Env\xEDo:** \xA1El env\xEDo es **completamente gratuito** a cualquier parte del pa\xEDs! Solo cancelas el valor del producto al recibirlo en efectivo."
+          "response": "\u{1F69A} **Costo de Env\xEDo:** \xA1El env\xEDo es **completamente gratuito** a cualquier parte del pa\xEDs! Solo pagas el valor del producto al recibirlo en efectivo contra entrega."
         },
         {
           "id": "rule-forza",
@@ -3771,12 +3771,12 @@ Una vez nos hace llegar el comprobante de transferencia bancaria, nosotros envia
 
 \u2022 \u{1F193} **Costo de env\xEDo:** \xA1Completamente **GRATIS** a cualquier parte de Honduras!
 \u2022 \u23F1\uFE0F **Tiempo de entrega:** 1 a 2 d\xEDas h\xE1biles (en Tegucigalpa y San Pedro Sula podemos coordinar entrega el mismo d\xEDa si confirmas temprano; el motorista siempre te llamar\xE1 antes de llegar).
-\u2022 \u{1F4B5} **Pago seguro:** Cancelas en efectivo **contra entrega** al recibir tu paquete en la puerta de tu casa o negocio (o retiro en la agencia de Cargo Expreso de ${matchedCity.name} si lo prefieres).
+\u2022 \u{1F4B5} **Pago seguro:** Pagas en efectivo **contra entrega** al recibir tu paquete en la puerta de tu casa o negocio (o retiro en la agencia de Cargo Expreso de ${matchedCity.name} si lo prefieres).
 
 \xBFPor qu\xE9 producto deseas consultar o preparar tu pedido?`;
       }
       if (["costo de envio", "cuanto cobran", "cuanto vale el envio", "precio del envio", "cobran envio", "cobran el envio", "el envio es gratis", "flete", "flete gratis", "cuanto cobran de flete", "cobran por traerlo", "hay que pagar envio", "el envio tiene costo"].some((t) => cleanText.includes(t))) {
-        return `\u{1F69A} **Costo de Env\xEDo:** \xA1El env\xEDo es **completamente gratuito** a cualquier parte del pa\xEDs! Solo cancelas el valor del producto al recibirlo en efectivo contra entrega.`;
+        return `\u{1F69A} **Costo de Env\xEDo:** \xA1El env\xEDo es **completamente gratuito** a cualquier parte del pa\xEDs! Solo pagas el valor del producto al recibirlo en efectivo contra entrega.`;
       }
       if (["garantia", "garantias", "defecto", "desperfecto", "si viene roto", "si sale malo", "si viene quebrado", "falla de fabrica", "si sale con falla"].some((t) => cleanText.includes(t))) {
         return `\u{1F6E1}\uFE0F **Garant\xEDa:** Cuentan con garant\xEDa \xFAnicamente contra **defectos de fabricaci\xF3n**.`;
@@ -4036,7 +4036,7 @@ Cuerpo 100% en Acero Inoxidable 304 quir\xFArgico con cartuchos cer\xE1micos ant
       const cleanText = clean(rawText);
       const tokens = tokenize(rawText);
       if (!cleanText && !referral && !location) {
-        return { text: "Hola, \xBFen qu\xE9 puedo ayudarte hoy?" };
+        return { text: "Hola, \xBFen qu\xE9 puedo ayudarte?" };
       }
       const tenant = StorageFacade.getTenant();
       const synonyms = tenant.synonyms || {};
@@ -4578,7 +4578,7 @@ Si requieres apoyo de un asesor, escribe *asesor* en cualquier momento.`
           text: `\xA1Ubicaci\xF3n detectada! \u{1F4CD} Veo que te encuentras en **${locName}**.
 
 \u{1F69A} **Cobertura de Entrega:** \xA1S\xED, tenemos cobertura completa a domicilio en tu zona a trav\xE9s de Cargo Expreso!
-\u{1F4B5} **Pago Seguro:** Cancelas en efectivo contra entrega al recibir tu paquete.
+\u{1F4B5} **Pago Seguro:** Pagas en efectivo contra entrega al recibir tu paquete.
 
 \xBFTe gustar\xEDa ver nuestro cat\xE1logo completo o hacer el pedido de alg\xFAn producto?`,
           location: {
@@ -4864,16 +4864,8 @@ ${catalogItems}`,
         };
       }
       if (tokens.some((t) => ["hola", "buenas", "buen", "dia", "tardes", "noches"].includes(t))) {
-        const topSku = products[0]?.sku || "SKM-955-CA-NE";
         return {
-          text: `\xA1Hola! \u{1F44B} Soy el asistente de ventas de **${tenant.name}**.
-
-Puedes consultarme por:
-\u2022 Ver nuestro cat\xE1logo completo (*"ver cat\xE1logo"*)
-\u2022 Disponibilidad y colores (*"\xBFQu\xE9 colores hay de la Silla Gamer?"*)
-\u2022 Precios, medidas, formas de pago y env\xEDos.
-
-\xBFQu\xE9 te gustar\xEDa consultar hoy?`
+          text: "Hola, \xBFen qu\xE9 puedo ayudarte?"
         };
       }
       this.human = true;
@@ -5194,14 +5186,25 @@ Para responderte con exactitud y ofrecerte una atenci\xF3n personalizada, **te c
     }
     if (extra.images?.length) {
       const gallery = document.createElement("div");
-      gallery.className = "mt-3 grid grid-cols-2 gap-2";
-      extra.images.forEach((src) => {
+      if (extra.images.length === 1) {
+        gallery.className = "mt-3 overflow-hidden rounded-2xl border border-slate-200/80 shadow-sm max-w-sm";
         const img = document.createElement("img");
-        img.src = src;
+        img.src = extra.images[0];
         img.alt = "Foto del producto";
-        img.className = "h-28 w-full rounded-xl object-cover border border-slate-200";
+        img.className = "h-52 w-full object-cover hover:scale-105 transition duration-300 cursor-pointer";
+        img.onclick = () => window.open(extra.images[0], "_blank");
         gallery.append(img);
-      });
+      } else {
+        gallery.className = "mt-3 grid grid-cols-2 sm:grid-cols-3 gap-2";
+        extra.images.forEach((src, idx) => {
+          const img = document.createElement("img");
+          img.src = src;
+          img.alt = `Foto ${idx + 1}`;
+          img.className = "h-28 w-full rounded-xl object-cover border border-slate-200 shadow-xs hover:scale-105 transition cursor-pointer";
+          img.onclick = () => window.open(src, "_blank");
+          gallery.append(img);
+        });
+      }
       box.append(gallery);
     }
     if (extra.catalog?.length) {

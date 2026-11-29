@@ -804,7 +804,7 @@ export const TENANTS = [
                   "cuanto se paga de flete",
                   "es gratis el envio"
             ],
-            "response": "🚚 **Costo de Envío:** ¡El envío es **completamente gratuito** a cualquier parte del país! Solo cancelas el valor del producto al recibirlo en efectivo."
+            "response": "🚚 **Costo de Envío:** ¡El envío es **completamente gratuito** a cualquier parte del país! Solo pagas el valor del producto al recibirlo en efectivo contra entrega."
       },
       {
             "id": "rule-forza",

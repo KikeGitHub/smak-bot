@@ -890,12 +890,12 @@ export class BotEngine {
     const matchedCity = hondurasCities.find(c => c.keys.some(k => cleanText.includes(k)));
     const hasDeliveryContext = ["envio", "envios", "entrega", "entregas", "cobertura", "llegan", "mandan", "vienen", "hacen envios", "a domicilio", "hasta"].some(w => cleanText.includes(w)) || cleanText.startsWith("a ") || cleanText.includes(" en ");
     if (matchedCity && hasDeliveryContext) {
-      return `🚚 **Cobertura de Envíos en ${matchedCity.name}:**\n\n¡Sí! Realizamos envíos directos a domicilio a **${matchedCity.name}** y sus alrededores a través de **Cargo Expreso**.\n\n• 🆓 **Costo de envío:** ¡Completamente **GRATIS** a cualquier parte de Honduras!\n• ⏱️ **Tiempo de entrega:** 1 a 2 días hábiles (en Tegucigalpa y San Pedro Sula podemos coordinar entrega el mismo día si confirmas temprano; el motorista siempre te llamará antes de llegar).\n• 💵 **Pago seguro:** Cancelas en efectivo **contra entrega** al recibir tu paquete en la puerta de tu casa o negocio (o retiro en la agencia de Cargo Expreso de ${matchedCity.name} si lo prefieres).\n\n¿Por qué producto deseas consultar o preparar tu pedido?`;
+      return `🚚 **Cobertura de Envíos en ${matchedCity.name}:**\n\n¡Sí! Realizamos envíos directos a domicilio a **${matchedCity.name}** y sus alrededores a través de **Cargo Expreso**.\n\n• 🆓 **Costo de envío:** ¡Completamente **GRATIS** a cualquier parte de Honduras!\n• ⏱️ **Tiempo de entrega:** 1 a 2 días hábiles (en Tegucigalpa y San Pedro Sula podemos coordinar entrega el mismo día si confirmas temprano; el motorista siempre te llamará antes de llegar).\n• 💵 **Pago seguro:** Pagas en efectivo **contra entrega** al recibir tu paquete en la puerta de tu casa o negocio (o retiro en la agencia de Cargo Expreso de ${matchedCity.name} si lo prefieres).\n\n¿Por qué producto deseas consultar o preparar tu pedido?`;
     }
 
     // 6. Costo de envío general
     if (["costo de envio", "cuanto cobran", "cuanto vale el envio", "precio del envio", "cobran envio", "cobran el envio", "el envio es gratis", "flete", "flete gratis", "cuanto cobran de flete", "cobran por traerlo", "hay que pagar envio", "el envio tiene costo"].some(t => cleanText.includes(t))) {
-      return `🚚 **Costo de Envío:** ¡El envío es **completamente gratuito** a cualquier parte del país! Solo cancelas el valor del producto al recibirlo en efectivo contra entrega.`;
+      return `🚚 **Costo de Envío:** ¡El envío es **completamente gratuito** a cualquier parte del país! Solo pagas el valor del producto al recibirlo en efectivo contra entrega.`;
     }
 
     // 7. Garantía
@@ -1108,7 +1108,7 @@ export class BotEngine {
     const tokens = tokenize(rawText);
 
     if (!cleanText && !referral && !location) {
-      return { text: "Hola, ¿en qué puedo ayudarte hoy?" };
+      return { text: "Hola, ¿en qué puedo ayudarte?" };
     }
 
     const tenant = StorageFacade.getTenant();
@@ -1523,7 +1523,7 @@ export class BotEngine {
       const locName = detectedLoc.address || detectedLoc.name || "tu ubicación";
       const mapUrl = detectedLoc.mapUrl || LocationService.getGoogleMapsUrl(detectedLoc.lat, detectedLoc.lng);
       return {
-        text: `¡Ubicación detectada! 📍 Veo que te encuentras en **${locName}**.\n\n🚚 **Cobertura de Entrega:** ¡Sí, tenemos cobertura completa a domicilio en tu zona a través de Cargo Expreso!\n💵 **Pago Seguro:** Cancelas en efectivo contra entrega al recibir tu paquete.\n\n¿Te gustaría ver nuestro catálogo completo o hacer el pedido de algún producto?`,
+        text: `¡Ubicación detectada! 📍 Veo que te encuentras en **${locName}**.\n\n🚚 **Cobertura de Entrega:** ¡Sí, tenemos cobertura completa a domicilio en tu zona a través de Cargo Expreso!\n💵 **Pago Seguro:** Pagas en efectivo contra entrega al recibir tu paquete.\n\n¿Te gustaría ver nuestro catálogo completo o hacer el pedido de algún producto?`,
         location: {
           lat: detectedLoc.lat,
           lng: detectedLoc.lng,
@@ -1804,9 +1804,8 @@ export class BotEngine {
 
     // 13. Saludos
     if (tokens.some(t => ["hola", "buenas", "buen", "dia", "tardes", "noches"].includes(t))) {
-      const topSku = products[0]?.sku || "SKM-955-CA-NE";
       return {
-        text: `¡Hola! 👋 Soy el asistente de ventas de **${tenant.name}**.\n\nPuedes consultarme por:\n• Ver nuestro catálogo completo (*"ver catálogo"*)\n• Disponibilidad y colores (*"¿Qué colores hay de la Silla Gamer?"*)\n• Precios, medidas, formas de pago y envíos.\n\n¿Qué te gustaría consultar hoy?`
+        text: "Hola, ¿en qué puedo ayudarte?"
       };
     }
 

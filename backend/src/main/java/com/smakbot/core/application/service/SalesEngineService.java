@@ -1,5 +1,6 @@
 package com.smakbot.core.application.service;
 
+import com.smakbot.core.application.engine.GoogleMapsUrlResolver;
 import com.smakbot.core.application.engine.HondurasDeliveryPolicy;
 import com.smakbot.core.application.engine.HondurasOrderValidator;
 import com.smakbot.core.application.engine.Money;
@@ -110,6 +111,15 @@ public class SalesEngineService implements ProcessMessageUseCase {
         String rawText = msg.text() != null ? msg.text().trim() : "";
         String normText = normalizeCommand(rawText);
 
+        // Resolución automática de enlaces de Google Maps (maps.app.goo.gl, goo.gl/maps, etc.) a ubicación GPS y dirección
+        GeoLocation effectiveLocation = msg.location();
+        if (effectiveLocation == null && GoogleMapsUrlResolver.containsGoogleMapsUrl(rawText)) {
+            effectiveLocation = GoogleMapsUrlResolver.resolve(rawText).orElse(null);
+        }
+        IncomingMessage effectiveMsg = (effectiveLocation != null && msg.location() == null)
+                ? new IncomingMessage(msg.tenantId(), msg.channel(), msg.customerId(), msg.text(), effectiveLocation, msg.clientIp())
+                : msg;
+
         // 1. Comandos globales deterministas de reinicio / menú
         if (RESET_COMMANDS.contains(normText)) {
             session.reset();
@@ -163,7 +173,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 activeCampaigns,
                 customerOrders,
                 session,
-                msg
+                effectiveMsg
         );
 
         // 8. Sincronizar SKU seleccionado y categoría en la sesión
@@ -252,25 +262,29 @@ public class SalesEngineService implements ProcessMessageUseCase {
         boolean customerRequestedInvoiceNow = HondurasOrderValidator.explicitInvoiceRequested(rawText);
         if (!decision.cancelCheckout() && (!decision.confirmOrderNow() || customerRequestedInvoiceNow)) {
             validationError = applyDraftUpdatesAndValidate(
-                    session, prevStep, decision.draftUpdate(), selectedProduct, catalog, tenant, rawText, msg.location()
+                    session, prevStep, decision.draftUpdate(), selectedProduct, catalog, tenant, rawText, effectiveLocation
             );
         }
 
-        // Autocompletar dirección si envió ubicación GPS nativa durante checkout
-        if (msg.location() != null && msg.location().lat() != null && session.getCheckout() != null
+        // Autocompletar dirección si envió ubicación GPS nativa o enlace Google Maps durante checkout
+        if (effectiveLocation != null && effectiveLocation.lat() != null && session.getCheckout() != null
                 && !HondurasOrderValidator.isValidHondurasAddress(session.getCheckout().address, null)) {
-            session.getCheckout().address = msg.location().resolvedAddress();
-            session.getCheckout().location = msg.location();
+            session.getCheckout().address = effectiveLocation.resolvedAddress();
+            session.getCheckout().location = effectiveLocation;
         }
 
-        boolean allowConfirmNow = decision.confirmOrderNow() && !customerRequestedInvoiceNow;
+        // Blindaje de confirmación: solo permitir confirmación final formal si el usuario ya vio el resumen (prevStep == CONFIRM)
+        boolean isExplicitConfirmationWord = containsAny(normText, "confirmar", "confirmo", "confirmado", "confirmacion", "btn_confirm", "confirm_order");
+        boolean allowConfirmNow = !customerRequestedInvoiceNow
+                && prevStep == CheckoutStep.CONFIRM
+                && (isExplicitConfirmationWord || (decision.confirmOrderNow() && isAffirmative(normText)));
 
         // Guardrail supremo sobre estado del checkout: límites de cantidad, stock, entrega y pasos Honduras
         if (!decision.cancelCheckout() && nextStep != CheckoutStep.HUMAN
                 && (session.inCheckout() || allowConfirmNow || session.getCheckout() != null)) {
             CheckoutDraft draft = session.getCheckout();
             if (allowConfirmNow && draft == null) {
-                draft = ensureDraftForConfirmation(session, prevStep, decision.draftUpdate(), selectedProduct, catalog, tenant, rawText, msg.location());
+                draft = ensureDraftForConfirmation(session, prevStep, decision.draftUpdate(), selectedProduct, catalog, tenant, rawText, effectiveLocation);
             }
             if (draft != null) {
                 Product prodForDraft = resolveProductBySku(draft.productSku, catalog).orElse(selectedProduct);
@@ -316,7 +330,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
                         allowConfirmNow = false;
                         boolean skippedAhead = stepOrder(nextStep) > stepOrder(requiredStep);
                         boolean rejectedCurrent = (validationError != null);
-                        boolean isQuestion = isCheckoutQuestion(rawText, normText, prevStep, msg.location());
+                        boolean isQuestion = isCheckoutQuestion(rawText, normText, prevStep, effectiveLocation);
 
                         if (rejectedCurrent && !isQuestion) {
                             session.setStep(requiredStep);
@@ -334,6 +348,16 @@ public class SalesEngineService implements ProcessMessageUseCase {
                         } else {
                             session.setStep(requiredStep);
                             nextStep = requiredStep;
+                        }
+
+                        // Si venía de ADDRESS y avanzó a PHONE (ej. con enlace Google Maps o pin GPS)
+                        if (prevStep == CheckoutStep.ADDRESS && requiredStep == CheckoutStep.PHONE) {
+                            String replyLower = replyText.toLowerCase(Locale.ROOT);
+                            if (replyText.isBlank() || replyLower.contains("enlace") || replyLower.contains("dirección completa")
+                                    || replyLower.contains("detalles de tu dirección") || !replyLower.contains("teléfono")) {
+                                replyText = "¡Excelente! Dirección registrada: " + draft.address + ".\n\n"
+                                        + buildPromptForStep(CheckoutStep.PHONE, draft);
+                            }
                         }
 
                         if (HondurasDeliveryPolicy.mentionsWarrantyOrDamage(normText) || HondurasDeliveryPolicy.mentionsAssemblyOrManual(normText)) {
@@ -460,7 +484,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
         // 11. Registrar turno en historial conversacional (16 turnos)
         String userTurnText = !rawText.isBlank()
                 ? rawText
-                : (msg.location() != null ? "[Ubicación GPS: " + msg.location().resolvedAddress() + "]" : "");
+                : (effectiveLocation != null ? "[Ubicación GPS: " + effectiveLocation.resolvedAddress() + "]" : "");
         session.addTurn("user", userTurnText);
         session.addTurn("assistant", replyText);
         sessionRepo.save(session);
@@ -509,7 +533,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 .images(imagesToSend)
                 .orderDraft(session.getCheckout())
                 .confirmedOrder(confirmedOrder)
-                .location(msg.location())
+                .location(effectiveLocation)
                 .human(session.isHuman())
                 .build(nextStep);
     }
@@ -755,6 +779,14 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     if (location != null && location.lat() != null && location.lng() != null) {
                         draft.address = location.resolvedAddress();
                         draft.location = location;
+                    } else if (GoogleMapsUrlResolver.containsGoogleMapsUrl(rawText)) {
+                        Optional<GeoLocation> resolved = GoogleMapsUrlResolver.resolve(rawText);
+                        if (resolved.isPresent()) {
+                            draft.address = resolved.get().resolvedAddress();
+                            draft.location = resolved.get();
+                        } else {
+                            draft.address = rawText.trim();
+                        }
                     } else {
                         String candidateAddr = (update != null && update.deliveryAddress() != null && HondurasOrderValidator.isValidHondurasAddress(update.deliveryAddress(), location))
                                 ? update.deliveryAddress()
@@ -946,14 +978,14 @@ public class SalesEngineService implements ProcessMessageUseCase {
             case INVOICE_RTN -> "Por favor indícanos tu número de RTN de Honduras (14 dígitos numéricos, ejemplo: 08011990123456):";
             case INVOICE_BUSINESS_NAME -> "RTN registrado (" + d.rtn + "). ¿Cuál es el Nombre o Razón Social de la empresa para la factura?";
             case CONFIRM -> buildConciseOrderSummary(d);
-            default -> "¿En qué puedo ayudarte hoy?";
+            default -> "Hola, ¿en qué puedo ayudarte?";
         };
     }
 
     private String buildConciseOrderSummary(CheckoutDraft d) {
         String window = HondurasDeliveryPolicy.estimateDeliveryWindow(d.address);
         String invLine = d.requiresInvoice
-                ? "\n- Factura RTN: " + d.rtn + " (" + d.businessName + ")"
+                ? "\n- Factura RTN: " + d.rtn + (d.businessName != null && !d.businessName.isBlank() ? " (" + d.businessName + ")" : "")
                 : "";
         return "Resumen de tu pedido listo para confirmar:\n"
                 + "- Producto: " + d.productName + " (" + d.effectiveQuantityLabel() + ")\n"
@@ -961,7 +993,9 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 + "- Cliente: " + d.name + " | Tel: " + d.phone + "\n"
                 + "- Entrega estimada (" + window + "): " + d.address
                 + invLine + "\n\n"
-                + "Escribe Confirmar para registrar tu pedido (o dime si necesitas factura con RTN).";
+                + (d.requiresInvoice
+                    ? "Escribe Confirmar para registrar tu pedido."
+                    : "Escribe Confirmar para registrar tu pedido (o dime si necesitas factura con RTN).");
     }
 
     // =========================================================================
@@ -1258,5 +1292,10 @@ public class SalesEngineService implements ProcessMessageUseCase {
             if (text.contains(t)) return true;
         }
         return false;
+    }
+
+    private static boolean isAffirmative(String norm) {
+        if (norm == null) return false;
+        return containsAny(norm, "si", "dale", "listo", "claro", "correcto", "de acuerdo", "proceder", "ok", "okay", "confirmo", "confirmar");
     }
 }
