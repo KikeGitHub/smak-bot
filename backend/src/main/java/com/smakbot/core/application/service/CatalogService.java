@@ -59,6 +59,8 @@ public class CatalogService implements CatalogQueryUseCase {
                 p.category() != null ? p.category() : existing.category(),
                 p.keywords() != null ? p.keywords() : existing.keywords(),
                 p.images() != null ? p.images() : existing.images(),
+                p.realImages() != null ? p.realImages() : existing.realImages(),
+                p.realVideoUrl(),
                 p.active()
         );
         return productRepo.save(updated);
@@ -114,6 +116,8 @@ public class CatalogService implements CatalogQueryUseCase {
                 existing.category(),
                 existing.keywords(),
                 existing.images(),
+                existing.realImages(),
+                existing.realVideoUrl(),
                 active
         );
         return productRepo.save(updated);

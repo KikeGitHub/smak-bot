@@ -14,6 +14,7 @@ public class ChatMessageResponse {
     private String step;
     private String imageUrl;
     private List<String> images;
+    private String videoUrl;
     private ProductSummaryDto product;
     private OrderSummaryDto order;
     private List<QuickButtonDto> buttons;
@@ -26,10 +27,15 @@ public class ChatMessageResponse {
     }
 
     public ChatMessageResponse(String text, String step, String imageUrl, List<String> images, ProductSummaryDto product, OrderSummaryDto order, List<QuickButtonDto> buttons) {
+        this(text, step, imageUrl, images, null, product, order, buttons);
+    }
+
+    public ChatMessageResponse(String text, String step, String imageUrl, List<String> images, String videoUrl, ProductSummaryDto product, OrderSummaryDto order, List<QuickButtonDto> buttons) {
         this.text = text;
         this.step = step;
         this.imageUrl = imageUrl;
         this.images = images;
+        this.videoUrl = videoUrl;
         this.product = product;
         this.order = order;
         this.buttons = buttons;
@@ -65,6 +71,14 @@ public class ChatMessageResponse {
 
     public void setImages(List<String> images) {
         this.images = images;
+    }
+
+    public String getVideoUrl() {
+        return videoUrl;
+    }
+
+    public void setVideoUrl(String videoUrl) {
+        this.videoUrl = videoUrl;
     }
 
     public ProductSummaryDto getProduct() {

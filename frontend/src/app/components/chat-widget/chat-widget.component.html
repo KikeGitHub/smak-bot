@@ -86,11 +86,16 @@
           <!-- Contenido textual con Markdown -->
           <div class="bubble-text" [innerHTML]="formatMarkdown(msg.text)"></div>
 
-          <!-- Galería de Fotos del Producto (cuando el usuario pide ver más fotos) -->
+          <!-- Galería de Fotos del Producto (catálogo o fotos reales) -->
           <div class="my-2 grid grid-cols-2 gap-1.5 rounded-xl overflow-hidden" *ngIf="msg.images && msg.images.length > 1">
             <div *ngFor="let img of msg.images" class="relative group cursor-pointer aspect-square bg-slate-100 overflow-hidden rounded-lg border border-slate-200">
               <img [src]="img" class="w-full h-full object-cover transition duration-300 group-hover:scale-105" alt="Foto galería">
             </div>
+          </div>
+
+          <!-- Video Real del Producto (Cloudinary MP4) -->
+          <div class="my-2 rounded-xl overflow-hidden border border-slate-200 bg-black" *ngIf="msg.videoUrl">
+            <video [src]="msg.videoUrl" controls playsinline preload="metadata" style="width: 100%; max-height: 280px; display: block;"></video>
           </div>
 
           <!-- Tarjeta de Producto Preview (Si viene en el mensaje) -->

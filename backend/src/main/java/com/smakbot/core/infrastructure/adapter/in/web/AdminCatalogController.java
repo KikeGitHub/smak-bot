@@ -63,6 +63,8 @@ public class AdminCatalogController {
                 dto.getCategory(),
                 dto.getKeywords(),
                 dto.getImages(),
+                dto.getRealImages(),
+                dto.getRealVideoUrl(),
                 dto.getActive() != null ? dto.getActive() : true
         );
 
@@ -93,6 +95,8 @@ public class AdminCatalogController {
                 dto.getCategory(),
                 dto.getKeywords(),
                 dto.getImages(),
+                dto.getRealImages(),
+                dto.getRealVideoUrl(),
                 dto.getActive() != null ? dto.getActive() : true
         );
 
@@ -139,6 +143,8 @@ public class AdminCatalogController {
         dto.setCategory(p.category());
         dto.setKeywords(p.keywords());
         dto.setImages(p.images());
+        dto.setRealImages(p.realImages());
+        dto.setRealVideoUrl(p.realVideoUrl());
         dto.setActive(p.active());
         return dto;
     }

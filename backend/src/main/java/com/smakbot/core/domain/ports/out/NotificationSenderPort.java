@@ -10,6 +10,8 @@ public interface NotificationSenderPort {
 
     void sendImage(WhatsAppConfig config, String to, String imageUrl, String caption);
 
+    void sendVideo(WhatsAppConfig config, String to, String videoUrl, String caption);
+
     void sendAudio(WhatsAppConfig config, String to, String audioUrl);
 
     void sendAudio(WhatsAppConfig config, String to, byte[] audioBytes, String mimeType);

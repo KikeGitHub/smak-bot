@@ -13,10 +13,19 @@ public interface ImageStoragePort {
     ) {}
 
     /**
-     * Sube una imagen de producto a Cloudinary (carpeta smak/products) con optimización 800x800 auto.
-     * Si Cloudinary no está configurado o falla, recurre a almacenamiento local.
+     * Sube una imagen de catálogo de producto a Cloudinary (carpeta {base}/products) con optimización 800x800 auto.
      */
     ImageResult uploadProductImage(byte[] imageBytes, String originalFilename, String sku, int index);
+
+    /**
+     * Sube una foto real de producto a Cloudinary (carpeta {tenant}/products/real, índice 0..2, máx. 3).
+     */
+    ImageResult uploadRealProductImage(byte[] imageBytes, String originalFilename, String tenantId, String sku, int index);
+
+    /**
+     * Sube un video real de producto a Cloudinary (carpeta {tenant}/products/videos, resource_type=video, MP4 H.264/AAC).
+     */
+    ImageResult uploadProductVideo(byte[] videoBytes, String originalFilename, String tenantId, String sku);
 
     /**
      * Sube una imagen genérica especificando subcarpeta bajo /smak.
@@ -33,4 +42,3 @@ public interface ImageStoragePort {
      */
     String determineMimeType(String filename);
 }
-

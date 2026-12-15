@@ -249,9 +249,10 @@ public class WhatsAppWebhookController {
                 }
             }
 
-            // 2. Despachar respuesta complementaria (botones interactivos, imágenes o texto) hacia WhatsApp
+            // 2. Despachar respuesta complementaria (botones interactivos, video real, imágenes o texto) hacia WhatsApp
             boolean isConfirmationStep = reply.step() == com.smakbot.core.domain.model.CheckoutStep.CONFIRM;
             java.util.List<String> images = (reply.images() != null) ? reply.images() : java.util.List.of();
+            String videoUrl = (reply.videoUrl() != null && !reply.videoUrl().isBlank()) ? reply.videoUrl() : null;
 
             if (isConfirmationStep) {
                 // Enviar botones interactivos nativos de WhatsApp para confirmación táctil
@@ -260,15 +261,19 @@ public class WhatsAppWebhookController {
                         new NotificationSenderPort.WhatsAppButton("btn_modify", "Modificar")
                 );
                 notificationSenderPort.sendInteractiveButtons(config, from, reply.text(), buttons);
+            } else if (videoUrl != null && images.isEmpty()) {
+                // Video real individual con el texto explicativo como pie
+                notificationSenderPort.sendVideo(config, from, videoUrl, reply.text());
             } else if (images.size() == 1) {
                 // Imagen individual: foto principal con el texto explicativo como pie de foto
                 notificationSenderPort.sendImage(config, from, images.get(0), reply.text());
+                if (videoUrl != null) {
+                    notificationSenderPort.sendVideo(config, from, videoUrl, "");
+                }
             } else if (images.size() > 1) {
-                // Solicitud de galería completa (2 a 5 fotos)
-                // 1. Enviar primero el texto explicativo de la respuesta
+                // Solicitud de galería completa (2 a 5 fotos / hasta 3 fotos reales)
                 notificationSenderPort.sendText(config, from, reply.text());
 
-                // 2. Si hay plantilla de carrusel configurada en Meta, intentar despacho de tarjetas deslizables
                 boolean carouselDispatched = false;
                 if (!carouselTemplateName.isBlank()) {
                     java.util.List<NotificationSenderPort.CarouselCard> cards = new java.util.ArrayList<>();
@@ -285,13 +290,14 @@ public class WhatsAppWebhookController {
                     }
                 }
 
-                // 3. Fallback de resiliencia: si no hay plantilla configurada o Meta la rechazó,
-                // despachar ráfaga consecutiva de imágenes sin pie para que WhatsApp arme el álbum nativo
                 if (!carouselDispatched) {
                     if (!carouselTemplateName.isBlank()) {
                         log.warn("Plantilla carrusel [{}] no pudo ser enviada. Ejecutando fallback a álbum nativo de WhatsApp.", carouselTemplateName);
                     }
                     sendNativeAlbum(config, from, images);
+                }
+                if (videoUrl != null) {
+                    notificationSenderPort.sendVideo(config, from, videoUrl, "");
                 }
             } else {
                 notificationSenderPort.sendText(config, from, reply.text());

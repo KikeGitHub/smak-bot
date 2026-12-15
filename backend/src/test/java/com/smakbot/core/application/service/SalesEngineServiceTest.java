@@ -1031,4 +1031,113 @@ class SalesEngineServiceTest {
         assertNotNull(rFinal.confirmedOrder(), "La orden debe quedar registrada en BD");
         assertEquals("08011990123456", rFinal.confirmedOrder().rtn(), "El RTN debe guardarse en la orden");
     }
+
+    @Test
+    @DisplayName("Fotos reales: entrega hasta 3 fotos reales cuando existen; si no hay, aclara sin inventar")
+    void testRealPhotosRequestWithAndWithoutRealImages() {
+        Product withRealPhotos = new Product(
+                UUID.randomUUID(), "tenant-hn-muebles", "ZGB-210-NE",
+                "Hamaca Columpio de Jardín Smak", "Columpio con toldo",
+                new BigDecimal("6500.00"), new BigDecimal("5490.00"), 12,
+                "170 x 110 x 153 cm", "240 kg", "Negro", "Exterior",
+                List.of("hamaca", "columpio", "zgb-210"),
+                List.of("https://res.cloudinary.com/demo/image/upload/catalog-1.jpg"),
+                List.of(
+                        "https://res.cloudinary.com/demo/image/upload/real-1.jpg",
+                        "https://res.cloudinary.com/demo/image/upload/real-2.jpg",
+                        "https://res.cloudinary.com/demo/image/upload/real-3.jpg"
+                ),
+                null,
+                true
+        );
+        Product withoutRealPhotos = new Product(
+                UUID.randomUUID(), "tenant-hn-muebles", "SKM-NOREAL-01",
+                "Escritorio Minimalista Roble", "Escritorio compacto",
+                new BigDecimal("3200.00"), new BigDecimal("2890.00"), 8,
+                "120 x 60 cm", "80 kg", "Roble", "Escritorios",
+                List.of("escritorio", "roble"),
+                List.of("https://res.cloudinary.com/demo/image/upload/desk-catalog.jpg"),
+                List.of(),
+                null,
+                true
+        );
+        when(productRepo.findActiveByTenant("tenant-hn-muebles"))
+                .thenReturn(List.of(withRealPhotos, withoutRealPhotos));
+
+        // 1. Producto CON fotos reales -> envía las fotos reales (no las de catálogo)
+        String cidWith = "client-real-photos-" + UUID.randomUUID();
+        salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cidWith, "Precio de la hamaca columpio", null
+        ));
+        BotReply rReal = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cidWith, "Me puedes mandar fotos reales?", null
+        ));
+        assertEquals(3, rReal.images().size(), "Debe adjuntar las 3 fotos reales del producto");
+        assertEquals("https://res.cloudinary.com/demo/image/upload/real-1.jpg", rReal.images().get(0));
+        assertTrue(rReal.text().toLowerCase().contains("fotos reales"), "Debe indicar que son fotos reales: " + rReal.text());
+
+        // 2. Producto SIN fotos reales -> aclara que no tiene fotos reales y ofrece la de catálogo
+        String cidWithout = "client-no-real-" + UUID.randomUUID();
+        salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cidWithout, "Precio del escritorio roble", null
+        ));
+        BotReply rNoReal = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cidWithout, "Tienes fotos reales?", null
+        ));
+        assertTrue(rNoReal.text().toLowerCase().contains("no contamos con fotos reales"),
+                "Debe aclarar transparentemente que no hay fotos reales: " + rNoReal.text());
+    }
+
+    @Test
+    @DisplayName("Video real: adjunta videoUrl cuando el producto tiene video; si no tiene, aclara sin prometer")
+    void testRealVideoRequestWithAndWithoutVideo() {
+        Product withVideo = new Product(
+                UUID.randomUUID(), "tenant-hn-muebles", "ZGB-210-NE",
+                "Hamaca Columpio de Jardín Smak", "Columpio con toldo",
+                new BigDecimal("6500.00"), new BigDecimal("5490.00"), 12,
+                "170 x 110 x 153 cm", "240 kg", "Negro", "Exterior",
+                List.of("hamaca", "columpio", "zgb-210"),
+                List.of("https://res.cloudinary.com/demo/image/upload/catalog-1.jpg"),
+                List.of(),
+                "https://res.cloudinary.com/demo/video/upload/hamaca-real.mp4",
+                true
+        );
+        Product withoutVideo = new Product(
+                UUID.randomUUID(), "tenant-hn-muebles", "SKM-NOVID-01",
+                "Escritorio Minimalista Roble", "Escritorio compacto",
+                new BigDecimal("3200.00"), new BigDecimal("2890.00"), 8,
+                "120 x 60 cm", "80 kg", "Roble", "Escritorios",
+                List.of("escritorio", "roble"),
+                List.of("https://res.cloudinary.com/demo/image/upload/desk-catalog.jpg"),
+                List.of(),
+                null,
+                true
+        );
+        when(productRepo.findActiveByTenant("tenant-hn-muebles"))
+                .thenReturn(List.of(withVideo, withoutVideo));
+
+        // 1. Producto CON video real -> adjunta videoUrl
+        String cidVid = "client-video-" + UUID.randomUUID();
+        salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cidVid, "Info de la hamaca columpio", null
+        ));
+        BotReply rVid = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cidVid, "Tienes video real del producto?", null
+        ));
+        assertEquals("https://res.cloudinary.com/demo/video/upload/hamaca-real.mp4", rVid.videoUrl(),
+                "Debe devolver la URL del video real");
+        assertTrue(rVid.text().toLowerCase().contains("video real"), "Debe mencionar el video real: " + rVid.text());
+
+        // 2. Producto SIN video real -> videoUrl nulo y mensaje transparente
+        String cidNoVid = "client-novid-" + UUID.randomUUID();
+        salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cidNoVid, "Info del escritorio roble", null
+        ));
+        BotReply rNoVid = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cidNoVid, "Me mandas un video?", null
+        ));
+        assertNull(rNoVid.videoUrl(), "No debe devolver videoUrl si el producto no tiene video");
+        assertTrue(rNoVid.text().toLowerCase().contains("no contamos con video"),
+                "Debe aclarar transparentemente que no cuenta con video de momento: " + rNoVid.text());
+    }
 }

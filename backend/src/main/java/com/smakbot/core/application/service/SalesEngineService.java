@@ -494,7 +494,9 @@ public class SalesEngineService implements ProcessMessageUseCase {
         session.addTurn("assistant", replyText);
         sessionRepo.save(session);
 
-        // 12. Selección de imágenes del producto y manejo transparente si no hay fotos
+        // 12. Selección de imágenes de catálogo, fotos reales (máx. 3) y video real (máx. 1)
+        boolean clientAskedForRealVideo = isVideoQuery(normText);
+        boolean clientAskedForRealPhotos = isRealPhotosQuery(normText);
         boolean clientAskedForPhotos = isPhotoQuery(normText);
         boolean botMentionsSendingPhoto = replyText.toLowerCase().contains("aqui tienes la foto")
                 || replyText.toLowerCase().contains("aquí tienes la foto")
@@ -504,38 +506,89 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 || replyText.toLowerCase().contains("aqui te muestro la foto")
                 || replyText.toLowerCase().contains("aquí te muestro la foto");
 
-        boolean hasImages = selectedProduct != null && selectedProduct.images() != null && !selectedProduct.images().isEmpty();
+        boolean hasCatalogImages = selectedProduct != null && selectedProduct.images() != null && !selectedProduct.images().isEmpty();
+        boolean hasRealImages = selectedProduct != null && selectedProduct.hasRealImages();
+        boolean hasRealVideo = selectedProduct != null && selectedProduct.hasRealVideo();
 
-        if (clientAskedForPhotos || botMentionsSendingPhoto) {
-            if (!hasImages) {
-                String prodLabel = selectedProduct != null ? selectedProduct.name() : "este modelo";
-                String noPhotosNotice = "De momento no contamos con fotos disponibles de " + prodLabel + ".";
-                if (botMentionsSendingPhoto) {
-                    replyText = replyText.replaceAll("(?i)(?:aqu[ií]\\s+tienes\\s+la\\s+foto|te\\s+comparto\\s+la\\s+foto|aqu[ií]\\s+est[aá]n\\s+las\\s+fotos|aqu[ií]\\s+te\\s+muestro\\s+la\\s+foto)\\s*(?:de\\s+[^.,!\\n]+)?", noPhotosNotice);
-                } else if (!replyText.toLowerCase().contains("no contamos con fotos") && !replyText.toLowerCase().contains("no hay fotos")) {
-                    replyText = noPhotosNotice + "\n\n" + replyText;
+        List<String> imagesToSend = Collections.emptyList();
+        String videoToSend = null;
+        String prodLabel = selectedProduct != null ? selectedProduct.name() : "este modelo";
+
+        // 12a. Video real solicitado explícitamente
+        if (clientAskedForRealVideo) {
+            if (hasRealVideo) {
+                videoToSend = selectedProduct.realVideoUrl();
+                if (replyText.toLowerCase().contains("no contamos con video") || replyText.toLowerCase().contains("no tenemos video") || replyText.toLowerCase().contains("sin video")) {
+                    replyText = "Con gusto te comparto el video real de " + prodLabel + ".";
+                } else if (!replyText.toLowerCase().contains("video")) {
+                    replyText = "Con gusto te comparto el video real de " + prodLabel + ".\n\n" + replyText;
                 }
             } else {
-                if (replyText.toLowerCase().contains("no contamos con fotos") || replyText.toLowerCase().contains("no hay fotos")) {
-                    String prodLabel = selectedProduct.name();
-                    replyText = replyText.replaceAll("(?i)(?:de momento )?no contamos con fotos disponibles de [^.,!\\n]+(?:,\\s*pero viene con sus especificaciones de f[aá]brica garantizadas)?\\.?", "Con gusto te comparto la foto de " + prodLabel + ".");
+                String noVideoNotice = "De momento no contamos con video disponible de " + prodLabel + ".";
+                if (!replyText.toLowerCase().contains("no contamos con video") && !replyText.toLowerCase().contains("no tenemos video")) {
+                    replyText = noVideoNotice + (hasRealImages ? " Te comparto nuestras fotos reales del producto." : (hasCatalogImages ? " Te comparto una foto de catálogo del producto." : ""));
+                }
+                if (hasRealImages && !clientAskedForRealPhotos) {
+                    imagesToSend = selectedProduct.firstRealImages(3);
+                } else if (!hasRealImages && hasCatalogImages && !clientAskedForRealPhotos) {
+                    imagesToSend = selectedProduct.firstImages(1);
                 }
             }
         }
 
-        List<String> imagesToSend = Collections.emptyList();
-        if (hasImages) {
-            boolean userAskedMorePhotos = isMorePhotosQuery(normText);
-            if (decision.sendAllPhotos() || userAskedMorePhotos) {
-                imagesToSend = selectedProduct.firstImages(5);
-            } else if (decision.sendProductPhotos() || clientAskedForPhotos || botMentionsSendingPhoto) {
-                imagesToSend = selectedProduct.firstImages(1);
+        // 12b. Fotos reales solicitadas explícitamente
+        if (clientAskedForRealPhotos) {
+            if (hasRealImages) {
+                imagesToSend = selectedProduct.firstRealImages(3);
+                String lowerReply = replyText.toLowerCase();
+                if (lowerReply.contains("no contamos con fotos reales") || lowerReply.contains("no hay fotos reales")
+                        || lowerReply.contains("no contamos con fotos") || lowerReply.contains("no hay fotos")) {
+                    replyText = "Con gusto te comparto " + (imagesToSend.size() > 1 ? "las fotos reales" : "la foto real") + " de " + prodLabel + ".";
+                } else if (!lowerReply.contains("real")) {
+                    replyText = "Con gusto te comparto " + (imagesToSend.size() > 1 ? "las fotos reales" : "la foto real") + " de " + prodLabel + ".";
+                }
+            } else {
+                String noRealNotice = "De momento no contamos con fotos reales adicionales de " + prodLabel + ".";
+                if (hasCatalogImages) {
+                    imagesToSend = selectedProduct.firstImages(1);
+                    if (!replyText.toLowerCase().contains("no contamos con fotos reales") && !replyText.toLowerCase().contains("catálogo")) {
+                        replyText = noRealNotice + " Te comparto la imagen de nuestro catálogo oficial.";
+                    }
+                } else if (!replyText.toLowerCase().contains("no contamos con fotos")) {
+                    replyText = noRealNotice;
+                }
+            }
+        } else if (!clientAskedForRealVideo) {
+            // 12c. Fotos de catálogo normales (comportamiento ADR-007)
+            if (clientAskedForPhotos || botMentionsSendingPhoto) {
+                if (!hasCatalogImages) {
+                    String noPhotosNotice = "De momento no contamos con fotos disponibles de " + prodLabel + ".";
+                    if (botMentionsSendingPhoto) {
+                        replyText = replyText.replaceAll("(?i)(?:aqu[ií]\\s+tienes\\s+la\\s+foto|te\\s+comparto\\s+la\\s+foto|aqu[ií]\\s+est[aá]n\\s+las\\s+fotos|aqu[ií]\\s+te\\s+muestro\\s+la\\s+foto)\\s*(?:de\\s+[^.,!\\n]+)?", noPhotosNotice);
+                    } else if (!replyText.toLowerCase().contains("no contamos con fotos") && !replyText.toLowerCase().contains("no hay fotos")) {
+                        replyText = noPhotosNotice + "\n\n" + replyText;
+                    }
+                } else {
+                    if (replyText.toLowerCase().contains("no contamos con fotos") || replyText.toLowerCase().contains("no hay fotos")) {
+                        replyText = replyText.replaceAll("(?i)(?:de momento )?no contamos con fotos disponibles de [^.,!\\n]+(?:,\\s*pero viene con sus especificaciones de f[aá]brica garantizadas)?\\.?", "Con gusto te comparto la foto de " + prodLabel + ".");
+                    }
+                }
+            }
+
+            if (hasCatalogImages) {
+                boolean userAskedMorePhotos = isMorePhotosQuery(normText);
+                if (decision.sendAllPhotos() || userAskedMorePhotos) {
+                    imagesToSend = selectedProduct.firstImages(5);
+                } else if (decision.sendProductPhotos() || clientAskedForPhotos || botMentionsSendingPhoto) {
+                    imagesToSend = selectedProduct.firstImages(1);
+                }
             }
         }
 
         return BotReply.text(replyText)
                 .product(selectedProduct)
                 .images(imagesToSend)
+                .videoUrl(videoToSend)
                 .orderDraft(session.getCheckout())
                 .confirmedOrder(confirmedOrder)
                 .location(effectiveLocation)
@@ -1234,6 +1287,21 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 || norm.contains("galería") || norm.contains("verlo")
                 || norm.contains("verla") || norm.contains("fotografia")
                 || norm.contains("fotografias");
+    }
+
+    private boolean isRealPhotosQuery(String norm) {
+        if (norm == null || norm.isBlank()) return false;
+        return containsAny(norm,
+                "fotos reales", "foto real", "imagenes reales", "imagen real",
+                "fotos fisicas", "foto fisica", "en fisico", "en persona",
+                "como se ve real", "fotos de bodega", "fotos del producto real",
+                "fotografias reales", "fotografia real");
+    }
+
+    private boolean isVideoQuery(String norm) {
+        if (norm == null || norm.isBlank()) return false;
+        return containsAny(norm,
+                "video", "videos", "videito", "clip", "grabacion");
     }
 
     private boolean isMorePhotosQuery(String norm) {

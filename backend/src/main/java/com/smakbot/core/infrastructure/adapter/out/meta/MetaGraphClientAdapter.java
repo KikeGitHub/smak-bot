@@ -148,6 +148,54 @@ public class MetaGraphClientAdapter implements NotificationSenderPort {
     }
 
     @Override
+    public void sendVideo(WhatsAppConfig config, String to, String videoUrl, String caption) {
+        if (config == null || to == null || videoUrl == null || videoUrl.isBlank()) {
+            log.warn("Parámetros incompletos para envío de video a WhatsApp");
+            return;
+        }
+
+        String recipient = normalizeRecipient(to);
+        String formattedCaption = caption != null ? formatForWhatsApp(caption) : "";
+
+        if (isSandboxOrInvalidConfig(config) || "16315551181".equals(recipient)) {
+            log.info("[SANDBOX META WA VIDEO] -> Para: {} (orig: {}) | URL: {} | Pie:\n{}", recipient, to, videoUrl, formattedCaption);
+            return;
+        }
+
+        try {
+            String url = String.format("%s/%s/messages", graphBaseUrl, config.phoneNumberId());
+
+            Map<String, Object> videoObj = formattedCaption.isBlank()
+                    ? Map.of("link", videoUrl)
+                    : Map.of("link", videoUrl, "caption", formattedCaption);
+
+            Map<String, Object> payload = Map.of(
+                    "messaging_product", "whatsapp",
+                    "recipient_type", "individual",
+                    "to", recipient,
+                    "type", "video",
+                    "video", videoObj
+            );
+
+            restClient.post()
+                    .uri(url)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + config.accessToken())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(payload)
+                    .retrieve()
+                    .toBodilessEntity();
+
+            log.info("Video enviado con éxito vía Meta a {} (orig: {})", recipient, to);
+        } catch (Exception ex) {
+            log.error("Error al enviar video vía Meta Graph API a {} (orig: {}): {}", recipient, to, ex.getMessage());
+            if (caption != null && !caption.isBlank()) {
+                log.info("Ejecutando fallback de resiliencia (video): enviando texto plano a {}", recipient);
+                sendText(config, recipient, caption);
+            }
+        }
+    }
+
+    @Override
     public void sendAudio(WhatsAppConfig config, String to, String audioUrl) {
         if (config == null || to == null || audioUrl == null) {
             log.warn("Parámetros incompletos para envío de audio a WhatsApp");

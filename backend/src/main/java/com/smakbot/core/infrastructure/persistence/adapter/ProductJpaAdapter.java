@@ -130,6 +130,8 @@ public class ProductJpaAdapter implements ProductRepositoryPort {
         entity.setCategory(p.category());
         entity.setKeywords(p.keywords());
         entity.setImages(p.images());
+        entity.setRealImages(p.realImages());
+        entity.setRealVideoUrl(p.realVideoUrl());
         entity.setActive(p.active());
 
         ProductEntity saved = repo.save(entity);
@@ -141,7 +143,8 @@ public class ProductJpaAdapter implements ProductRepositoryPort {
         return new Product(
                 e.getId(), e.getTenantId(), e.getSku(), e.getName(), e.getDescription(),
                 e.getRegularPrice(), e.getSalePrice(), e.getStock(), e.getDimensions(),
-                e.getWeightLimit(), e.getColors(), e.getCategory(), e.getKeywords(), e.getImages(), e.isActive()
+                e.getWeightLimit(), e.getColors(), e.getCategory(), e.getKeywords(), e.getImages(),
+                e.getRealImages(), e.getRealVideoUrl(), e.isActive()
         );
     }
 }

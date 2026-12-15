@@ -1282,99 +1282,237 @@
         <input [(ngModel)]="prodKeywordsText" name="keywords" placeholder="silla gamer, gamer, reclinable, negro" class="control">
       </label>
 
-      <!-- SECCIÓN: IMÁGENES Y CARGA DESDE FILE SYSTEM -->
+      <!-- SECCIÓN: MULTIMEDIA DEL PRODUCTO EN 3 BLOQUES (CATÁLOGO / FOTOS REALES / VIDEO REAL) -->
       <div class="field image-upload-section">
         <div class="image-section-header">
-          <span class="field-label">Imágenes del Producto</span>
-          <span class="image-count-tag" *ngIf="productImagesList.length > 0">
-            {{ productImagesList.length }} imagen{{ productImagesList.length === 1 ? '' : 'es' }}
+          <span class="field-label">Multimedia del Producto (Cloudinary CDN)</span>
+          <span class="image-count-tag">
+            {{ productImagesList.length }}/5 cat · {{ productRealImagesList.length }}/3 reales · {{ prodRealVideoUrl ? '1/1' : '0/1' }} video
           </span>
         </div>
-        <span class="hint">Carga archivos locales desde tu equipo o añade enlaces directos por URL.</span>
 
-        <!-- NOTA INFORMATIVA: CLOUDINARY ACTIVO -->
-        <div class="cloudinary-notice-banner" style="background: linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%); border-color: #a7f3d0;">
-          <div class="cloudinary-badge">
-            <span class="cloudinary-icon">☁️</span>
-            <span class="cloudinary-tag" style="background-color: #059669; color: #ffffff;">Cloudinary Activo</span>
-          </div>
-          <div class="cloudinary-content">
-            <div class="cloudinary-title" style="color: #065f46;">Alojamiento CDN /smak/products (Hasta 5 fotos por producto)</div>
-            <p class="cloudinary-desc" style="color: #047857;">
-              Las imágenes subidas se optimizan automáticamente (máximo 800×800, compresión inteligente WebP/AVIF y CDN global).
-              La <strong>primera imagen</strong> es la portada principal y las siguientes se enviarán como galería por WhatsApp.
-            </p>
-          </div>
-        </div>
-
-        <!-- INDICADOR DE SUBIDA EN PROGRESO -->
-        <div *ngIf="isUploadingImages" class="p-3 mb-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
-          <svg class="animate-spin h-4 w-4 text-emerald-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
-          </svg>
-          <span class="font-semibold">{{ uploadStatusMessage || 'Subiendo imágenes a Cloudinary...' }}</span>
-        </div>
-
-        <!-- DROPZONE / BOTÓN DE CARGA DEL SISTEMA DE ARCHIVOS -->
-        <div class="file-upload-zone"
-             [class.dragging]="isDraggingFile"
-             [style.opacity]="productImagesList.length >= 5 ? '0.6' : '1'"
-             [style.pointer-events]="isUploadingImages ? 'none' : 'auto'"
-             (dragover)="onDragOver($event)"
-             (dragleave)="onDragLeave($event)"
-             (drop)="onFileDrop($event)"
-             (click)="productImagesList.length < 5 ? fileInput.click() : null">
-          <input #fileInput type="file" (change)="onImageFilesSelected($event)" accept="image/*" multiple class="hidden-file-input" [disabled]="productImagesList.length >= 5 || isUploadingImages">
-          <div class="upload-icon-circle">
-            <svg class="upload-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" width="22" height="22">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" 
-                    d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-            </svg>
-          </div>
-          <div class="upload-text-group">
-            <span class="upload-title">
-              <strong class="text-emerald-700">{{ productImagesList.length >= 5 ? 'Límite alcanzado (5/5 imágenes)' : 'Subir fotos a Cloudinary' }}</strong>
-              {{ productImagesList.length >= 5 ? '' : 'o arrastrar aquí' }}
-            </span>
-            <span class="upload-subtitle">Soporta PNG, JPG, JPEG, WEBP y GIF (Ranura {{ productImagesList.length }}/5 ocupadas)</span>
-          </div>
-          <button type="button" class="btn-browse-files" [disabled]="productImagesList.length >= 5 || isUploadingImages" (click)="$event.stopPropagation(); fileInput.click()">
-            {{ productImagesList.length >= 5 ? 'Cupo lleno' : 'Examinar...' }}
+        <!-- PESTAÑAS DE SECCIONAMIENTO MULTIMEDIA -->
+        <div class="media-tabs-bar">
+          <button type="button" (click)="productMediaTab = 'catalog'" [class.active]="productMediaTab === 'catalog'" class="media-tab-btn">
+            <span>🖼️ Catálogo / Descripción</span>
+            <span class="media-tab-pill">{{ productImagesList.length }}/5</span>
+          </button>
+          <button type="button" (click)="productMediaTab = 'real_photos'" [class.active]="productMediaTab === 'real_photos'" class="media-tab-btn">
+            <span>📸 Fotos Reales</span>
+            <span class="media-tab-pill">{{ productRealImagesList.length }}/3</span>
+          </button>
+          <button type="button" (click)="productMediaTab = 'real_video'" [class.active]="productMediaTab === 'real_video'" class="media-tab-btn">
+            <span>🎬 Video Real</span>
+            <span class="media-tab-pill">{{ prodRealVideoUrl ? '1/1' : '0/1' }}</span>
           </button>
         </div>
 
-        <!-- GALERÍA DE PREVIEWS DE MINIATURAS (HASTA 5 SLOTS) -->
-        <div *ngIf="productImagesList.length > 0" class="previews-wrapper">
-          <div class="previews-toolbar">
-            <span class="previews-headline">📸 Galería del Producto ({{ productImagesList.length }}/5 fotos)</span>
-            <button type="button" (click)="clearAllProductImages()" class="btn-clear-images">
-              Vaciar todas
-            </button>
-          </div>
-          <div class="thumbnails-grid">
-            <div *ngFor="let img of productImagesList; let i = index" class="thumb-item" style="position: relative;">
-              <img [src]="img" class="thumb-image" alt="Foto producto {{ i + 1 }}">
-              <span *ngIf="i === 0" class="badge-source" style="background-color: #059669; color: #fff; left: 4px; right: auto;" title="Foto Principal">⭐ Principal</span>
-              <span *ngIf="i > 0" class="badge-source" style="background-color: #3b82f6; color: #fff; left: 4px; right: auto;" title="Foto Secundaria">Foto {{ i + 1 }}</span>
-              <span *ngIf="img.includes('cloudinary')" class="badge-source" style="background-color: #0284c7; color: #fff; right: 4px; left: auto;" title="Alojado en Cloudinary CDN">Cloudinary</span>
-              <span *ngIf="img.startsWith('data:')" class="badge-source badge-local" style="right: 4px; left: auto;" title="Leído del File System">Local</span>
-              <button type="button" (click)="removeProductImage(i)" class="btn-remove-thumb" title="Eliminar imagen">✕</button>
+        <!-- ===== TAB 1: FOTOS DE CATÁLOGO / DESCRIPCIÓN (HASTA 5) ===== -->
+        <div *ngIf="productMediaTab === 'catalog'">
+          <div class="cloudinary-notice-banner" style="background: linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%); border-color: #a7f3d0;">
+            <div class="cloudinary-badge">
+              <span class="cloudinary-icon">☁️</span>
+              <span class="cloudinary-tag" style="background-color: #059669; color: #ffffff;">Cloudinary Activo</span>
+            </div>
+            <div class="cloudinary-content">
+              <div class="cloudinary-title" style="color: #065f46;">Fotos de Catálogo / Descripción (Hasta 5 fotos)</div>
+              <p class="cloudinary-desc" style="color: #047857;">
+                Se muestran en la ficha del producto y cuando el cliente consulta por el modelo. La <strong>primera imagen</strong> es la portada principal.
+              </p>
             </div>
           </div>
+
+          <div *ngIf="isUploadingImages" class="p-3 mb-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+            <svg class="animate-spin h-4 w-4 text-emerald-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+            </svg>
+            <span class="font-semibold">{{ uploadStatusMessage || 'Subiendo imágenes a Cloudinary...' }}</span>
+          </div>
+
+          <div class="file-upload-zone"
+               [class.dragging]="isDraggingFile"
+               [style.opacity]="productImagesList.length >= 5 ? '0.6' : '1'"
+               [style.pointer-events]="isUploadingImages ? 'none' : 'auto'"
+               (dragover)="onDragOver($event)"
+               (dragleave)="onDragLeave($event)"
+               (drop)="onFileDrop($event)"
+               (click)="productImagesList.length < 5 ? fileInput.click() : null">
+            <input #fileInput type="file" (change)="onImageFilesSelected($event)" accept="image/*" multiple class="hidden-file-input" [disabled]="productImagesList.length >= 5 || isUploadingImages">
+            <div class="upload-icon-circle">
+              <svg class="upload-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" width="22" height="22">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                      d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+              </svg>
+            </div>
+            <div class="upload-text-group">
+              <span class="upload-title">
+                <strong class="text-emerald-700">{{ productImagesList.length >= 5 ? 'Límite alcanzado (5/5 imágenes)' : 'Subir fotos de catálogo a Cloudinary' }}</strong>
+                {{ productImagesList.length >= 5 ? '' : 'o arrastrar aquí' }}
+              </span>
+              <span class="upload-subtitle">PNG, JPG, WEBP ({{ productImagesList.length }}/5 ocupadas)</span>
+            </div>
+            <button type="button" class="btn-browse-files" [disabled]="productImagesList.length >= 5 || isUploadingImages" (click)="$event.stopPropagation(); fileInput.click()">
+              {{ productImagesList.length >= 5 ? 'Cupo lleno' : 'Examinar...' }}
+            </button>
+          </div>
+
+          <div *ngIf="productImagesList.length > 0" class="previews-wrapper">
+            <div class="previews-toolbar">
+              <span class="previews-headline">🖼️ Galería de Catálogo ({{ productImagesList.length }}/5)</span>
+              <button type="button" (click)="clearAllProductImages()" class="btn-clear-images">Vaciar todas</button>
+            </div>
+            <div class="thumbnails-grid">
+              <div *ngFor="let img of productImagesList; let i = index" class="thumb-item" style="position: relative;">
+                <img [src]="img" class="thumb-image" alt="Foto catálogo {{ i + 1 }}">
+                <span *ngIf="i === 0" class="badge-source" style="background-color: #059669; color: #fff; left: 4px; right: auto;">⭐ Principal</span>
+                <span *ngIf="i > 0" class="badge-source" style="background-color: #3b82f6; color: #fff; left: 4px; right: auto;">Foto {{ i + 1 }}</span>
+                <button type="button" (click)="removeProductImage(i)" class="btn-remove-thumb" title="Eliminar imagen">✕</button>
+              </div>
+            </div>
+          </div>
+
+          <details class="urls-details">
+            <summary class="urls-summary">
+              <span>🔗 Ver o editar URLs de catálogo en texto plano</span>
+              <span class="urls-badge-count">({{ productImagesList.length }})</span>
+            </summary>
+            <div class="urls-body">
+              <textarea [(ngModel)]="prodImagesText" name="images" rows="3" placeholder="https://res.cloudinary.com/..." class="control font-mono text-xs"></textarea>
+            </div>
+          </details>
         </div>
 
-        <!-- ACORDEÓN / CONTROL DE TEXTO PARA URLS -->
-        <details class="urls-details">
-          <summary class="urls-summary">
-            <span>🔗 Ver o editar URLs en formato de texto plano</span>
-            <span class="urls-badge-count">({{ productImagesList.length }})</span>
-          </summary>
-          <div class="urls-body">
-            <span class="hint mb-1">Una URL directa o Data-URL por línea:</span>
-            <textarea [(ngModel)]="prodImagesText" name="images" rows="3" placeholder="https://images.unsplash.com/...&#10;data:image/png;base64,..." class="control font-mono text-xs"></textarea>
+        <!-- ===== TAB 2: FOTOS REALES DEL PRODUCTO (MÁX. 3) ===== -->
+        <div *ngIf="productMediaTab === 'real_photos'">
+          <div class="cloudinary-notice-banner" style="background: linear-gradient(135deg, #eff6ff 0%, #f0f9ff 100%); border-color: #bae6fd;">
+            <div class="cloudinary-badge">
+              <span class="cloudinary-icon">📸</span>
+              <span class="cloudinary-tag" style="background-color: #0284c7; color: #ffffff;">Fotos Reales</span>
+            </div>
+            <div class="cloudinary-content">
+              <div class="cloudinary-title" style="color: #075985;">Fotos Reales del Producto en Cloudinary (Máximo 3 fotos)</div>
+              <p class="cloudinary-desc" style="color: #0369a1;">
+                El chatbot enviará automáticamente estas fotos cuando el cliente pregunte por <strong>"fotos reales"</strong>, <strong>"cómo se ve en físico"</strong> o <strong>"fotos de bodega"</strong>.
+              </p>
+            </div>
           </div>
-        </details>
+
+          <div *ngIf="isUploadingRealImages" class="p-3 mb-2 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-800 flex items-center gap-2">
+            <span class="font-semibold">⏳ {{ realUploadStatusMessage || 'Subiendo fotos reales a Cloudinary...' }}</span>
+          </div>
+
+          <div class="file-upload-zone"
+               [class.dragging]="isDraggingRealFile"
+               [style.opacity]="productRealImagesList.length >= 3 ? '0.6' : '1'"
+               [style.pointer-events]="isUploadingRealImages ? 'none' : 'auto'"
+               (dragover)="onRealDragOver($event)"
+               (dragleave)="onRealDragLeave($event)"
+               (drop)="onRealFileDrop($event)"
+               (click)="productRealImagesList.length < 3 ? realFileInput.click() : null">
+            <input #realFileInput type="file" (change)="onRealImageFilesSelected($event)" accept="image/*" multiple class="hidden-file-input" [disabled]="productRealImagesList.length >= 3 || isUploadingRealImages">
+            <div class="upload-icon-circle">📸</div>
+            <div class="upload-text-group">
+              <span class="upload-title">
+                <strong style="color: #0369a1;">{{ productRealImagesList.length >= 3 ? 'Límite alcanzado (3/3 fotos reales)' : 'Subir fotos reales a Cloudinary' }}</strong>
+                {{ productRealImagesList.length >= 3 ? '' : 'o arrastrar aquí' }}
+              </span>
+              <span class="upload-subtitle">PNG, JPG, WEBP · Carpeta /products/real ({{ productRealImagesList.length }}/3 ocupadas)</span>
+            </div>
+            <button type="button" class="btn-browse-files" [disabled]="productRealImagesList.length >= 3 || isUploadingRealImages" (click)="$event.stopPropagation(); realFileInput.click()">
+              {{ productRealImagesList.length >= 3 ? 'Cupo lleno' : 'Examinar...' }}
+            </button>
+          </div>
+
+          <div *ngIf="productRealImagesList.length > 0" class="previews-wrapper">
+            <div class="previews-toolbar">
+              <span class="previews-headline">📸 Fotos Reales Cargadas ({{ productRealImagesList.length }}/3)</span>
+              <button type="button" (click)="clearAllRealProductImages()" class="btn-clear-images">Vaciar reales</button>
+            </div>
+            <div class="thumbnails-grid">
+              <div *ngFor="let img of productRealImagesList; let i = index" class="thumb-item" style="position: relative;">
+                <img [src]="img" class="thumb-image" alt="Foto real {{ i + 1 }}">
+                <span class="badge-source" style="background-color: #0284c7; color: #fff; left: 4px; right: auto;">Real {{ i + 1 }}</span>
+                <button type="button" (click)="removeRealProductImage(i)" class="btn-remove-thumb" title="Eliminar foto real">✕</button>
+              </div>
+            </div>
+          </div>
+
+          <details class="urls-details">
+            <summary class="urls-summary">
+              <span>🔗 Ver o editar URLs de fotos reales (máx. 3)</span>
+              <span class="urls-badge-count">({{ productRealImagesList.length }})</span>
+            </summary>
+            <div class="urls-body">
+              <textarea [(ngModel)]="prodRealImagesText" name="realImages" rows="3" placeholder="https://res.cloudinary.com/.../products/real/..." class="control font-mono text-xs"></textarea>
+            </div>
+          </details>
+        </div>
+
+        <!-- ===== TAB 3: VIDEO REAL DEL PRODUCTO (MÁX. 1, <= 16 MB) ===== -->
+        <div *ngIf="productMediaTab === 'real_video'">
+          <div class="cloudinary-notice-banner" style="background: linear-gradient(135deg, #fefce8 0%, #fffbeb 100%); border-color: #fde68a;">
+            <div class="cloudinary-badge">
+              <span class="cloudinary-icon">🎬</span>
+              <span class="cloudinary-tag" style="background-color: #d97706; color: #ffffff;">Video Real</span>
+            </div>
+            <div class="cloudinary-content">
+              <div class="cloudinary-title" style="color: #92400e;">Video Real del Producto en Cloudinary (Máximo 1 video · 16 MB)</div>
+              <p class="cloudinary-desc" style="color: #b45309;">
+                Se optimiza automáticamente a <strong>MP4 (H.264 / AAC)</strong> compatible con WhatsApp Cloud API. El bot lo enviará cuando el cliente pida <strong>"video"</strong> o <strong>"video real"</strong>.
+              </p>
+            </div>
+          </div>
+
+          <div class="form-error-banner mb-2" *ngIf="videoUploadError">⚠️ {{ videoUploadError }}</div>
+
+          <div *ngIf="isUploadingVideo" class="p-3 mb-2 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
+            <span class="font-semibold">⏳ {{ videoUploadStatusMessage || 'Subiendo video a Cloudinary...' }}</span>
+          </div>
+
+          <div class="file-upload-zone"
+               *ngIf="!prodRealVideoUrl"
+               [class.dragging]="isDraggingVideoFile"
+               [style.pointer-events]="isUploadingVideo ? 'none' : 'auto'"
+               (dragover)="onVideoDragOver($event)"
+               (dragleave)="onVideoDragLeave($event)"
+               (drop)="onVideoFileDrop($event)"
+               (click)="videoFileInput.click()">
+            <input #videoFileInput type="file" (change)="onVideoFileSelected($event)" accept="video/mp4,video/quicktime,video/webm" class="hidden-file-input" [disabled]="isUploadingVideo">
+            <div class="upload-icon-circle">🎬</div>
+            <div class="upload-text-group">
+              <span class="upload-title">
+                <strong style="color: #b45309;">Subir video real a Cloudinary</strong> o arrastrar aquí
+              </span>
+              <span class="upload-subtitle">MP4, MOV o WEBM · Máximo 16 MB (0/1 ocupado)</span>
+            </div>
+            <button type="button" class="btn-browse-files" [disabled]="isUploadingVideo" (click)="$event.stopPropagation(); videoFileInput.click()">
+              Seleccionar video...
+            </button>
+          </div>
+
+          <div *ngIf="prodRealVideoUrl" class="video-preview-card">
+            <div class="previews-toolbar">
+              <span class="previews-headline">🎬 Video Real Activo (1/1 · Cloudinary)</span>
+              <div style="display: flex; gap: 0.5rem;">
+                <input #replaceVideoInput type="file" (change)="onVideoFileSelected($event)" accept="video/mp4,video/quicktime,video/webm" class="hidden-file-input" [disabled]="isUploadingVideo">
+                <button type="button" (click)="replaceVideoInput.click()" class="btn-secondary btn-sm" [disabled]="isUploadingVideo">Reemplazar</button>
+                <button type="button" (click)="removeRealProductVideo()" class="btn-clear-images">Eliminar</button>
+              </div>
+            </div>
+            <video [src]="prodRealVideoUrl" controls playsinline preload="metadata" class="admin-video-player"></video>
+          </div>
+
+          <details class="urls-details">
+            <summary class="urls-summary">
+              <span>🔗 Ver o editar URL directa del video real</span>
+              <span class="urls-badge-count">({{ prodRealVideoUrl ? 1 : 0 }})</span>
+            </summary>
+            <div class="urls-body">
+              <input [(ngModel)]="prodRealVideoUrl" name="realVideoUrl" placeholder="https://res.cloudinary.com/.../video/upload/..." class="control font-mono text-xs" />
+            </div>
+          </details>
+        </div>
       </div>
 
       <div class="modal-actions">

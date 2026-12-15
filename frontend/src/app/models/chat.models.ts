@@ -39,6 +39,7 @@ export interface BotResponseDTO {
   step: string;
   imageUrl?: string;
   images?: string[];
+  videoUrl?: string;
   product?: ProductSummaryDTO;
   order?: OrderSummaryDTO;
   buttons?: QuickButtonDTO[];
@@ -92,6 +93,8 @@ export interface ProductDTO {
   category?: string;
   keywords?: string[];
   images?: string[];
+  realImages?: string[];
+  realVideoUrl?: string;
   active?: boolean;
 }
 
@@ -103,6 +106,7 @@ export interface ChatMessage {
   step?: string;
   imageUrl?: string;
   images?: string[];
+  videoUrl?: string;
   product?: ProductSummaryDTO;
   order?: OrderSummaryDTO;
   buttons?: QuickButtonDTO[];

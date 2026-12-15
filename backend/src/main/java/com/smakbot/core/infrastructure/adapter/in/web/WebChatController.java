@@ -166,6 +166,7 @@ public class WebChatController {
                 reply.step() != null ? reply.step().name() : null,
                 firstImage,
                 reply.images(),
+                reply.videoUrl(),
                 productDto,
                 orderDto,
                 buttonDtos

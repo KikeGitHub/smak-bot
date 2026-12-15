@@ -160,11 +160,21 @@ export class AdminDashboardComponent implements OnInit {
   isProductModalOpen: boolean = false;
   productModalTitle: string = 'Agregar Nuevo Producto';
   editingProduct: ProductDTO = this.getEmptyProduct();
+  productMediaTab: 'catalog' | 'real_photos' | 'real_video' = 'catalog';
   prodKeywordsText: string = '';
   prodImagesText: string = '';
+  prodRealImagesText: string = '';
+  prodRealVideoUrl: string = '';
   isDraggingFile: boolean = false;
+  isDraggingRealFile: boolean = false;
+  isDraggingVideoFile: boolean = false;
   isUploadingImages: boolean = false;
+  isUploadingRealImages: boolean = false;
+  isUploadingVideo: boolean = false;
   uploadStatusMessage: string = '';
+  realUploadStatusMessage: string = '';
+  videoUploadStatusMessage: string = '';
+  videoUploadError: string = '';
 
   // MODAL: Regla
   isRuleModalOpen: boolean = false;
@@ -332,6 +342,8 @@ export class AdminDashboardComponent implements OnInit {
       category: 'Sillas y Bancos',
       keywords: [],
       images: [],
+      realImages: [],
+      realVideoUrl: '',
       active: true
     };
   }
@@ -339,16 +351,24 @@ export class AdminDashboardComponent implements OnInit {
   openNewProductModal(): void {
     this.productModalTitle = 'Agregar Producto al Catálogo';
     this.editingProduct = this.getEmptyProduct();
+    this.productMediaTab = 'catalog';
     this.prodKeywordsText = '';
     this.prodImagesText = '';
+    this.prodRealImagesText = '';
+    this.prodRealVideoUrl = '';
+    this.videoUploadError = '';
     this.isProductModalOpen = true;
   }
 
   openEditProductModal(p: ProductDTO): void {
     this.productModalTitle = `Editar Producto: ${p.sku}`;
     this.editingProduct = { ...p };
+    this.productMediaTab = 'catalog';
     this.prodKeywordsText = (p.keywords || []).join(', ');
     this.prodImagesText = (p.images || []).join('\n');
+    this.prodRealImagesText = (p.realImages || []).slice(0, 3).join('\n');
+    this.prodRealVideoUrl = p.realVideoUrl || '';
+    this.videoUploadError = '';
     this.isProductModalOpen = true;
   }
 
@@ -372,11 +392,19 @@ export class AdminDashboardComponent implements OnInit {
       .map(img => img.trim())
       .filter(Boolean);
 
+    const realImages = this.prodRealImagesText
+      .split('\n')
+      .map(img => img.trim())
+      .filter(Boolean)
+      .slice(0, 3);
+
     const toSave: ProductDTO = {
       ...this.editingProduct,
       sku: this.editingProduct.sku.trim().toUpperCase(),
       keywords,
-      images: images.length ? images : (this.editingProduct.images || [])
+      images: images.length ? images : (this.editingProduct.images || []),
+      realImages,
+      realVideoUrl: this.prodRealVideoUrl.trim() || undefined
     };
 
     this.chatRepo.saveProduct(this.tenantId, toSave).subscribe({
@@ -501,8 +529,197 @@ export class AdminDashboardComponent implements OnInit {
   }
 
   clearAllProductImages(): void {
-    if (confirm('¿Deseas quitar todas las imágenes vinculadas a este producto?')) {
+    if (confirm('¿Deseas quitar todas las imágenes de catálogo vinculadas a este producto?')) {
       this.prodImagesText = '';
+    }
+  }
+
+  // ==========================================
+  // FOTOS REALES DEL PRODUCTO (MÁX. 3 -> CLOUDINARY /{tenant}/products/real)
+  // ==========================================
+  get productRealImagesList(): string[] {
+    if (!this.prodRealImagesText) return [];
+    return this.prodRealImagesText
+      .split('\n')
+      .map(url => url.trim())
+      .filter(Boolean)
+      .slice(0, 3);
+  }
+
+  onRealImageFilesSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    if (!input.files || input.files.length === 0) return;
+    this.uploadRealPhotoFiles(Array.from(input.files));
+    input.value = '';
+  }
+
+  onRealFileDrop(event: DragEvent): void {
+    event.preventDefault();
+    this.isDraggingRealFile = false;
+    if (event.dataTransfer?.files?.length) {
+      this.uploadRealPhotoFiles(Array.from(event.dataTransfer.files));
+    }
+  }
+
+  onRealDragOver(event: DragEvent): void {
+    event.preventDefault();
+    this.isDraggingRealFile = true;
+  }
+
+  onRealDragLeave(event: DragEvent): void {
+    event.preventDefault();
+    this.isDraggingRealFile = false;
+  }
+
+  private uploadRealPhotoFiles(files: File[]): void {
+    const imageFiles = files.filter(f => f.type.startsWith('image/'));
+    if (imageFiles.length === 0) {
+      this.notify('Selecciona archivos de imagen válidos (JPG, PNG, WEBP).');
+      return;
+    }
+
+    const currentUrls = [...this.productRealImagesList];
+    if (currentUrls.length >= 3) {
+      this.notify('Límite alcanzado: máximo 3 fotos reales por producto.');
+      return;
+    }
+
+    const availableSlots = 3 - currentUrls.length;
+    const filesToUpload = imageFiles.slice(0, availableSlots);
+    const sku = (this.editingProduct.sku || 'prod').trim().toUpperCase();
+    const baseUrl = environment.apiBaseUrl || '';
+    const endpoint = `${baseUrl}/api/v1/images/upload-real`;
+
+    this.isUploadingRealImages = true;
+    this.realUploadStatusMessage = `Subiendo ${filesToUpload.length} foto(s) real(es) a Cloudinary...`;
+
+    let completed = 0;
+    filesToUpload.forEach((file, offset) => {
+      const slotIndex = currentUrls.length + offset;
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('sku', sku);
+      formData.append('index', String(slotIndex));
+
+      this.http.post<{ url: string }>(endpoint, formData, {
+        headers: { 'X-Tenant-ID': this.tenantId }
+      }).subscribe({
+        next: (res) => {
+          completed++;
+          if (res?.url) {
+            currentUrls.push(res.url);
+            this.prodRealImagesText = currentUrls.slice(0, 3).join('\n');
+          }
+          if (completed === filesToUpload.length) {
+            this.isUploadingRealImages = false;
+            this.realUploadStatusMessage = '';
+            this.notify(`${filesToUpload.length} foto(s) real(es) subida(s) a Cloudinary.`);
+          }
+        },
+        error: () => {
+          completed++;
+          if (completed === filesToUpload.length) {
+            this.isUploadingRealImages = false;
+            this.realUploadStatusMessage = '';
+            this.notify('Error subiendo foto real a Cloudinary.');
+          }
+        }
+      });
+    });
+  }
+
+  removeRealProductImage(index: number): void {
+    const list = [...this.productRealImagesList];
+    if (index >= 0 && index < list.length) {
+      list.splice(index, 1);
+      this.prodRealImagesText = list.join('\n');
+      this.notify('Foto real eliminada.');
+    }
+  }
+
+  clearAllRealProductImages(): void {
+    if (confirm('¿Quitar todas las fotos reales de este producto?')) {
+      this.prodRealImagesText = '';
+    }
+  }
+
+  // ==========================================
+  // VIDEO REAL DEL PRODUCTO (MÁX. 1, <= 16 MB -> CLOUDINARY /{tenant}/products/videos)
+  // ==========================================
+  onVideoFileSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    if (!input.files || input.files.length === 0) return;
+    this.uploadRealVideoFile(input.files[0]);
+    input.value = '';
+  }
+
+  onVideoFileDrop(event: DragEvent): void {
+    event.preventDefault();
+    this.isDraggingVideoFile = false;
+    if (event.dataTransfer?.files?.length) {
+      this.uploadRealVideoFile(event.dataTransfer.files[0]);
+    }
+  }
+
+  onVideoDragOver(event: DragEvent): void {
+    event.preventDefault();
+    this.isDraggingVideoFile = true;
+  }
+
+  onVideoDragLeave(event: DragEvent): void {
+    event.preventDefault();
+    this.isDraggingVideoFile = false;
+  }
+
+  private uploadRealVideoFile(file: File): void {
+    this.videoUploadError = '';
+    const maxBytes = 16 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      this.videoUploadError = 'El video supera el límite de 16 MB compatible con WhatsApp Cloud API.';
+      return;
+    }
+    const lowerName = file.name.toLowerCase();
+    const isVideo = file.type.startsWith('video/')
+      || lowerName.endsWith('.mp4') || lowerName.endsWith('.mov') || lowerName.endsWith('.webm');
+    if (!isVideo) {
+      this.videoUploadError = 'Formato no válido. Selecciona un archivo MP4, MOV o WEBM.';
+      return;
+    }
+
+    const sku = (this.editingProduct.sku || 'prod').trim().toUpperCase();
+    const baseUrl = environment.apiBaseUrl || '';
+    const endpoint = `${baseUrl}/api/v1/images/upload-video`;
+
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('sku', sku);
+
+    this.isUploadingVideo = true;
+    this.videoUploadStatusMessage = 'Subiendo y optimizando video MP4 (H.264/AAC) en Cloudinary...';
+
+    this.http.post<{ url: string }>(endpoint, formData, {
+      headers: { 'X-Tenant-ID': this.tenantId }
+    }).subscribe({
+      next: (res) => {
+        this.isUploadingVideo = false;
+        this.videoUploadStatusMessage = '';
+        if (res?.url) {
+          this.prodRealVideoUrl = res.url;
+          this.notify('Video real subido y optimizado en Cloudinary.');
+        }
+      },
+      error: (err) => {
+        this.isUploadingVideo = false;
+        this.videoUploadStatusMessage = '';
+        this.videoUploadError = err?.error?.error || 'Error subiendo video a Cloudinary.';
+      }
+    });
+  }
+
+  removeRealProductVideo(): void {
+    if (confirm('¿Eliminar el video real vinculado a este producto?')) {
+      this.prodRealVideoUrl = '';
+      this.notify('Video real removido del producto.');
     }
   }
 

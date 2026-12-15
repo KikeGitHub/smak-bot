@@ -4,6 +4,7 @@ import com.smakbot.core.domain.ports.out.ImageStoragePort;
 import com.smakbot.core.domain.ports.out.ImageStoragePort.ImageResult;
 import com.smakbot.core.infrastructure.adapter.in.web.dto.ImageResponseDto;
 import com.smakbot.core.infrastructure.adapter.in.web.dto.ImageUploadDto;
+import com.smakbot.core.infrastructure.config.security.TenantSecurityContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.slf4j.Logger;
@@ -58,6 +59,72 @@ public class ImageController {
         } catch (Exception e) {
             log.error("Error al procesar subida multipart: {}", e.getMessage(), e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+        }
+    }
+
+    @PostMapping(value = "/upload-real", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Subir foto real del producto (máx. 3)",
+               description = "Sube una foto real a Cloudinary en /{tenant}/products/real (ranuras 0..2)")
+    public ResponseEntity<ImageResponseDto> uploadRealPhoto(
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam("sku") String sku,
+            @RequestParam(value = "index", defaultValue = "0") int index) {
+
+        if (file.isEmpty()) {
+            return ResponseEntity.badRequest().build();
+        }
+        String contentType = file.getContentType();
+        if (contentType != null && !contentType.toLowerCase().startsWith("image/")) {
+            return ResponseEntity.badRequest().build();
+        }
+        if (index < 0 || index > 2) {
+            return ResponseEntity.badRequest().build();
+        }
+
+        try {
+            String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+            ImageResult result = imageStoragePort.uploadRealProductImage(
+                    file.getBytes(), file.getOriginalFilename(), authorizedTenant, sku, index);
+            return ResponseEntity.ok(mapToDto(result));
+        } catch (Exception e) {
+            log.error("Error al subir foto real: {}", e.getMessage(), e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+        }
+    }
+
+    @PostMapping(value = "/upload-video", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Subir video real del producto (máx. 1, hasta 16 MB)",
+               description = "Sube y transcodifica un video real a MP4 (H.264/AAC) en Cloudinary /{tenant}/products/videos")
+    public ResponseEntity<?> uploadProductVideo(
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam("sku") String sku) {
+
+        if (file.isEmpty()) {
+            return ResponseEntity.badRequest().body(java.util.Map.of("error", "El archivo de video está vacío."));
+        }
+        long maxVideoBytes = 16L * 1024L * 1024L;
+        if (file.getSize() > maxVideoBytes) {
+            return ResponseEntity.badRequest().body(java.util.Map.of("error", "El video supera el límite de 16 MB compatible con WhatsApp."));
+        }
+        String contentType = file.getContentType() != null ? file.getContentType().toLowerCase() : "";
+        String filename = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase() : "";
+        boolean isVideo = contentType.startsWith("video/")
+                || filename.endsWith(".mp4") || filename.endsWith(".mov") || filename.endsWith(".webm");
+        if (!isVideo) {
+            return ResponseEntity.badRequest().body(java.util.Map.of("error", "Formato no soportado. Usa MP4, MOV o WEBM."));
+        }
+
+        try {
+            String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+            ImageResult result = imageStoragePort.uploadProductVideo(
+                    file.getBytes(), file.getOriginalFilename(), authorizedTenant, sku);
+            return ResponseEntity.ok(mapToDto(result));
+        } catch (Exception e) {
+            log.error("Error al subir video real: {}", e.getMessage(), e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(java.util.Map.of("error", "No se pudo procesar el video en Cloudinary."));
         }
     }
 

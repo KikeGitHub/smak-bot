@@ -189,6 +189,8 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
         for (Product p : catalog) {
             boolean setLine = HondurasDeliveryPolicy.isSetOrDualIndividualProduct(p, catalog);
             boolean hasPics = p.images() != null && !p.images().isEmpty();
+            boolean hasRealPics = p.hasRealImages();
+            boolean hasRealVid = p.hasRealVideo();
             sb.append("- [ID_INTERNO_NO_MOSTRAR_AL_CLIENTE: ").append(p.sku()).append("]")
                     .append(" | Nombre: ").append(p.name())
                     .append(" | Precio Actual Fijo: ").append(currency).append(p.salePrice())
@@ -199,6 +201,8 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                     .append(" | Soporte/Peso: ").append(p.weightLimit() != null ? p.weightLimit() : "N/A")
                     .append(" | Categoría: ").append(p.category() != null ? p.category() : "General")
                     .append(" | Fotos en BD: ").append(hasPics ? p.images().size() + " fotos disponibles" : "SIN FOTOS (0)")
+                    .append(" | Fotos reales: ").append(hasRealPics ? p.realImages().size() + " disponibles" : "SIN FOTOS REALES (0)")
+                    .append(" | Video real: ").append(hasRealVid ? "DISPONIBLE" : "SIN VIDEO")
                     .append("\n");
         }
         sb.append("\n");
@@ -287,8 +291,14 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                            - Si un producto no existe en el catálogo real de BD (por ejemplo bicicletas o sofás), indícalo con calidez en 2 líneas y pregunta qué artículo del catálogo busca.
 
                         3. FOTOS DEL PRODUCTO Y DISPONIBILIDAD DE FOTOS:
-                           - Cada producto en el catálogo indica claramente si tiene 'X fotos disponibles' o 'SIN FOTOS (0)'.
-                           - Si el cliente pide fotos ("mande foto", "manda foto", "mandame fotos", "fotos", "galería", etc.):
+                           - Cada producto en el catálogo indica claramente sus 'Fotos en BD', 'Fotos reales' y 'Video real'.
+                           - Si el cliente pide FOTOS REALES ("fotos reales", "foto real", "cómo se ve real"):
+                             a) Si el producto indica 'Fotos reales: X disponibles': confirma con amabilidad "Con gusto te comparto fotos reales de [Producto]..." y el sistema adjuntará automáticamente las fotos reales.
+                             b) Si indica 'SIN FOTOS REALES (0)': aclara con transparencia que de momento no cuentas con fotos reales adicionales de ese modelo (y si tiene fotos de catálogo, comparte esas aclarando que son fotos del catálogo).
+                           - Si el cliente pide VIDEO ("video", "video real", "tienes video", "manda video"):
+                             a) Si el producto indica 'Video real: DISPONIBLE': responde con amabilidad "Con gusto te comparto el video real de [Producto]..." y el sistema adjuntará automáticamente el video.
+                             b) Si indica 'SIN VIDEO': aclara con total transparencia que de momento no cuentas con video disponible de ese modelo. PROHIBIDO prometer un video si indica 'SIN VIDEO'.
+                           - Si el cliente pide fotos generales ("mande foto", "manda foto", "mandame fotos", "fotos", "galería", etc.):
                              a) Si el producto indica 'fotos disponibles' en el catálogo: di con amabilidad por ejemplo "Con gusto te comparto la foto de [Nombre del producto]..." y pon SIEMPRE `sendProductPhotos = true` (y `sendAllPhotos = true` si pide varias o galería). Esto aplica INCLUSO si en el mismo mensaje estás pidiendo el siguiente dato de checkout (`NAME`, `ADDRESS`, etc.). PROHIBIDO decir que no hay fotos si el producto indica fotos disponibles.
                              b) Si el producto indica 'SIN FOTOS (0)' en el catálogo: aclara con total transparencia: "De momento no contamos con fotos disponibles de este modelo, pero viene con sus especificaciones de fábrica garantizadas...". PROHIBIDO TERMINANTEMENTE decir "Aquí tienes la foto..." o "Con gusto te comparto la foto..." si no hay fotos. Pon `sendProductPhotos = false` y `sendAllPhotos = false`.
                            - Al presentar por primera vez un producto específico o si el cliente elige uno nuevo, pon `sendProductPhotos = true` y `sendAllPhotos = false`.

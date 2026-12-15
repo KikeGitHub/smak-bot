@@ -95,6 +95,7 @@ export class ChatWidgetComponent implements OnInit, AfterViewChecked, OnDestroy 
           step: reply.step,
           imageUrl: reply.imageUrl,
           images: reply.images,
+          videoUrl: reply.videoUrl,
           product: reply.product,
           order: reply.order,
           buttons: reply.buttons,

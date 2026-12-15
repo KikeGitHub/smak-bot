@@ -22,6 +22,8 @@ public class AdminProductDto {
     private String category;
     private List<String> keywords;
     private List<String> images;
+    private List<String> realImages;
+    private String realVideoUrl;
     private Boolean active;
 
     public AdminProductDto() {}
@@ -54,6 +56,10 @@ public class AdminProductDto {
     public void setKeywords(List<String> keywords) { this.keywords = keywords; }
     public List<String> getImages() { return images; }
     public void setImages(List<String> images) { this.images = images; }
+    public List<String> getRealImages() { return realImages; }
+    public void setRealImages(List<String> realImages) { this.realImages = realImages; }
+    public String getRealVideoUrl() { return realVideoUrl; }
+    public void setRealVideoUrl(String realVideoUrl) { this.realVideoUrl = realVideoUrl; }
     public Boolean getActive() { return active; }
     public void setActive(Boolean active) { this.active = active; }
 }

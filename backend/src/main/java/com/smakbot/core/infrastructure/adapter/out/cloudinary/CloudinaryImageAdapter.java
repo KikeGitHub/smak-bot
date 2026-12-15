@@ -52,6 +52,106 @@ public class CloudinaryImageAdapter implements ImageStoragePort {
     }
 
     @Override
+    public ImageResult uploadRealProductImage(byte[] imageBytes, String originalFilename, String tenantId, String sku, int index) {
+        if (imageBytes == null || imageBytes.length == 0) {
+            throw new IllegalArgumentException("El contenido de la foto real no puede estar vacío");
+        }
+        String rootFolder = (tenantId != null && !tenantId.isBlank()) ? slugify(tenantId) : baseFolder;
+        String cleanSku = (sku != null && !sku.isBlank()) ? slugify(sku) : "prod";
+        int safeIndex = Math.max(0, Math.min(index, 2)); // Máximo 3 fotos reales (0..2)
+        String targetFolder = rootFolder + "/products/real";
+        String cleanPublicId = String.format("real_%s_%d", cleanSku, safeIndex);
+
+        if (cloudinary != null) {
+            try {
+                log.info("Subiendo foto real a Cloudinary en '{}' con public_id '{}' ({} bytes)",
+                        targetFolder, cleanPublicId, imageBytes.length);
+
+                Transformation<?> transformation = new Transformation<>()
+                        .width(1080)
+                        .height(1080)
+                        .crop("limit")
+                        .quality("auto")
+                        .fetchFormat("auto");
+
+                Map<String, Object> params = ObjectUtils.asMap(
+                        "resource_type", "image",
+                        "folder", targetFolder,
+                        "public_id", cleanPublicId,
+                        "overwrite", true,
+                        "unique_filename", false,
+                        "transformation", transformation
+                );
+
+                @SuppressWarnings("unchecked")
+                Map<String, Object> res = (Map<String, Object>) cloudinary.uploader().upload(imageBytes, params);
+
+                String secureUrl = (String) res.get("secure_url");
+                String publicId = (String) res.get("public_id");
+                String format = (String) res.get("format");
+                Integer width = res.get("width") instanceof Number ? ((Number) res.get("width")).intValue() : 1080;
+                Integer height = res.get("height") instanceof Number ? ((Number) res.get("height")).intValue() : 1080;
+                Long bytes = res.get("bytes") instanceof Number ? ((Number) res.get("bytes")).longValue() : (long) imageBytes.length;
+
+                log.info("Foto real subida con éxito a Cloudinary: {}", secureUrl);
+                return new ImageResult(secureUrl, publicId, format, width, height, bytes, "cloudinary");
+            } catch (Exception ex) {
+                log.warn("Error al subir foto real a Cloudinary ({}). Activando fallback local.", ex.getMessage());
+            }
+        }
+        return saveLocally(imageBytes, originalFilename, cleanPublicId);
+    }
+
+    @Override
+    public ImageResult uploadProductVideo(byte[] videoBytes, String originalFilename, String tenantId, String sku) {
+        if (videoBytes == null || videoBytes.length == 0) {
+            throw new IllegalArgumentException("El archivo de video no puede estar vacío");
+        }
+        String rootFolder = (tenantId != null && !tenantId.isBlank()) ? slugify(tenantId) : baseFolder;
+        String cleanSku = (sku != null && !sku.isBlank()) ? slugify(sku) : "prod";
+        String targetFolder = rootFolder + "/products/videos";
+        String cleanPublicId = String.format("video_%s", cleanSku);
+
+        if (cloudinary != null) {
+            try {
+                log.info("Subiendo video real a Cloudinary en '{}' con public_id '{}' ({} bytes)",
+                        targetFolder, cleanPublicId, videoBytes.length);
+
+                Transformation<?> videoTransform = new Transformation<>()
+                        .videoCodec("h264")
+                        .audioCodec("aac")
+                        .quality("auto");
+
+                Map<String, Object> params = ObjectUtils.asMap(
+                        "resource_type", "video",
+                        "folder", targetFolder,
+                        "public_id", cleanPublicId,
+                        "overwrite", true,
+                        "unique_filename", false,
+                        "format", "mp4",
+                        "transformation", videoTransform
+                );
+
+                @SuppressWarnings("unchecked")
+                Map<String, Object> res = (Map<String, Object>) cloudinary.uploader().upload(videoBytes, params);
+
+                String secureUrl = (String) res.get("secure_url");
+                String publicId = (String) res.get("public_id");
+                String format = (String) res.get("format");
+                Integer width = res.get("width") instanceof Number ? ((Number) res.get("width")).intValue() : 720;
+                Integer height = res.get("height") instanceof Number ? ((Number) res.get("height")).intValue() : 1280;
+                Long bytes = res.get("bytes") instanceof Number ? ((Number) res.get("bytes")).longValue() : (long) videoBytes.length;
+
+                log.info("Video real subido con éxito a Cloudinary: {}", secureUrl);
+                return new ImageResult(secureUrl, publicId, format != null ? format : "mp4", width, height, bytes, "cloudinary");
+            } catch (Exception ex) {
+                log.warn("Error al subir video a Cloudinary ({}). Activando fallback local.", ex.getMessage());
+            }
+        }
+        return saveLocally(videoBytes, originalFilename != null ? originalFilename : cleanPublicId + ".mp4", cleanPublicId);
+    }
+
+    @Override
     public ImageResult uploadImage(byte[] imageBytes, String originalFilename, String subfolder, String customName) {
         if (imageBytes == null || imageBytes.length == 0) {
             throw new IllegalArgumentException("El contenido de la imagen no puede estar vacío");
@@ -158,6 +258,9 @@ public class CloudinaryImageAdapter implements ImageStoragePort {
         if (lower.endsWith(".gif")) return "image/gif";
         if (lower.endsWith(".svg")) return "image/svg+xml";
         if (lower.endsWith(".avif")) return "image/avif";
+        if (lower.endsWith(".mp4")) return "video/mp4";
+        if (lower.endsWith(".mov")) return "video/quicktime";
+        if (lower.endsWith(".webm")) return "video/webm";
         return "image/jpeg";
     }
 

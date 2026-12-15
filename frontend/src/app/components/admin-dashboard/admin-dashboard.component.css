@@ -2775,4 +2775,78 @@ input:checked + .slider:before {
   color: #e11d48;
 }
 
+/* ==================== MEDIA TABS (CATÁLOGO / FOTOS REALES / VIDEO REAL) ==================== */
+.media-tabs-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+  background-color: #f1f5f9;
+  padding: 0.35rem;
+  border-radius: 0.85rem;
+  margin-bottom: 0.75rem;
+}
+
+.media-tab-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid transparent;
+  border-radius: 0.65rem;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.media-tab-btn:hover {
+  color: #0f172a;
+  background-color: rgba(255, 255, 255, 0.6);
+}
+
+.media-tab-btn.active {
+  background-color: #ffffff;
+  color: #065f46;
+  border-color: #a7f3d0;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
+.media-tab-pill {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background-color: #e2e8f0;
+  color: #334155;
+}
+
+.media-tab-btn.active .media-tab-pill {
+  background-color: #d1fae5;
+  color: #065f46;
+}
+
+.video-preview-card {
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.9rem;
+  padding: 0.85rem;
+  margin-top: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.admin-video-player {
+  width: 100%;
+  max-height: 260px;
+  border-radius: 0.65rem;
+  background-color: #0f172a;
+  display: block;
+}
+
+
 

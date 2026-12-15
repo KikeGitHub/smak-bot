@@ -61,6 +61,13 @@ public class ProductEntity {
     @Column(columnDefinition = "jsonb")
     private List<String> images = new ArrayList<>();
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "real_images", columnDefinition = "jsonb")
+    private List<String> realImages = new ArrayList<>();
+
+    @Column(name = "real_video_url", columnDefinition = "TEXT")
+    private String realVideoUrl;
+
     @Column(name = "is_active", nullable = false)
     private boolean active = true;
 
@@ -109,6 +116,10 @@ public class ProductEntity {
     public void setKeywords(List<String> keywords) { this.keywords = keywords; }
     public List<String> getImages() { return images; }
     public void setImages(List<String> images) { this.images = images; }
+    public List<String> getRealImages() { return realImages; }
+    public void setRealImages(List<String> realImages) { this.realImages = realImages != null ? realImages : new ArrayList<>(); }
+    public String getRealVideoUrl() { return realVideoUrl; }
+    public void setRealVideoUrl(String realVideoUrl) { this.realVideoUrl = realVideoUrl; }
     public boolean isActive() { return active; }
     public void setActive(boolean active) { this.active = active; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
