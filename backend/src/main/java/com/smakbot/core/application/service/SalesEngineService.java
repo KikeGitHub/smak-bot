@@ -483,6 +483,44 @@ public class SalesEngineService implements ProcessMessageUseCase {
             }
         }
 
+        // 10d. Guardrail determinista: Cotización explícita por N unidades ("cuanto por 2", "cuanto por 2 sillas", etc.)
+        if (selectedProduct != null && isMultiUnitPriceQuery(normText, rawText)) {
+            Integer quotedQty = parseQuantityFromText(rawText);
+            if (quotedQty != null && quotedQty >= 2) {
+                int handoverLimit = HondurasDeliveryPolicy.humanHandoverThreshold(selectedProduct, catalog);
+                if (quotedQty >= handoverLimit) {
+                    session.setSelectedSku(selectedProduct.sku());
+                    session.setCheckout(null);
+                    session.handoverToHuman();
+                    nextStep = CheckoutStep.HUMAN;
+                    replyText = HondurasDeliveryPolicy.buildHumanHandoverForQuantityReply(selectedProduct, quotedQty);
+                } else {
+                    BigDecimal totalQuote = selectedProduct.salePrice().multiply(BigDecimal.valueOf(quotedQty));
+                    String formattedTotal = Money.lempiras(totalQuote);
+                    String formattedUnit = Money.lempiras(selectedProduct.salePrice());
+                    if (session.getCheckout() != null) {
+                        session.getCheckout().quantity = quotedQty;
+                        session.getCheckout().quantityConfirmed = true;
+                        session.getCheckout().quantityLabel = quotedQty + " unidades";
+                        session.getCheckout().recalculate();
+                    }
+                    // Si el LLM no mostró el total exacto o respondió pidiendo la guía/nombre sin cotizar, responder con la cotización exacta
+                    String plainTotalDigits = totalQuote.stripTrailingZeros().toPlainString();
+                    boolean alreadyHasTotal = replyText.contains(formattedTotal) || replyText.replace(",", "").contains(plainTotalDigits);
+                    if (!alreadyHasTotal || replyText.toLowerCase(Locale.ROOT).contains("para registrar tu guía")) {
+                        replyText = "Por " + quotedQty + " unidades de " + selectedProduct.name()
+                                + " el total es de " + formattedTotal + " (" + formattedUnit
+                                + " cada una, precio fijo con envío gratis en Honduras vía Cargo Expreso y pago contra entrega).";
+                        if (session.inCheckout() && session.getCheckout() != null) {
+                            replyText += "\n\n" + buildPromptForStep(nextStep, session.getCheckout());
+                        } else {
+                            replyText += "\n\n¿Deseas que te las apartemos? Solo indícame tu nombre completo.";
+                        }
+                    }
+                }
+            }
+        }
+
         // Sanitización suprema: sin emojis, sin negritas/asteriscos, sin "Fíjate que", sin SKUs
         replyText = HondurasDeliveryPolicy.sanitizeCustomerReply(replyText);
 
@@ -1272,11 +1310,27 @@ public class SalesEngineService implements ProcessMessageUseCase {
         if (HondurasDeliveryPolicy.mentionsWarrantyOrDamage(norm) || HondurasDeliveryPolicy.mentionsAssemblyOrManual(norm)) {
             return true;
         }
-        return containsAny(norm, "precio", "cuesta", "vale", "color", "colores", "medida", "medidas",
-                "mide", "peso", "soporta", "foto", "fotos", "garantia", "envio", "horario", "horarios",
-                "roatan", "utila", "transferencia", "tarjeta", "otro modelo", "otros modelos",
+        return containsAny(norm, "precio", "cuesta", "cuestan", "vale", "valen", "cuanto", "cuantos", "cuantas",
+                "a como", "en cuanto", "salen", "saldria", "saldrian", "seria por", "serian por", "total por",
+                "cotizar", "cotizacion", "color", "colores", "medida", "medidas", "dimensiones", "tamano",
+                "mide", "peso", "soporta", "material", "calidad", "foto", "fotos", "imagen", "imagenes",
+                "real", "reales", "video", "videos", "videito", "clip", "garantia", "envio", "horario", "horarios",
+                "roatan", "utila", "transferencia", "tarjeta", "otro modelo", "otros modelos", "catalogo",
                 "sabado", "sabados", "fecha", "cuando llega", "cuanto tarda", "armado", "instructivo", "manual",
-                "descuento", "rebaja", "mejor precio", "mejoras precio", "mejora precio", "rebajas", "descuentos");
+                "descuento", "rebaja", "mejor precio", "mejoras precio", "mejora precio", "rebajas", "descuentos",
+                "mayoreo", "por mayor", "disponible", "disponibles", "stock", "existencia", "tienen", "tienes",
+                "como funciona", "como pago", "como es", "donde estan", "ubicacion", "tienda", "sucursal");
+    }
+
+    private boolean isMultiUnitPriceQuery(String norm, String raw) {
+        if (norm == null || norm.isBlank() || !hasExplicitQuantityInMessage(raw)) {
+            return false;
+        }
+        return containsAny(norm,
+                "cuanto por", "cuanto seria por", "cuanto serian por", "cuanto salen", "cuanto valen",
+                "cuanto cuestan", "precio por", "precio de", "a como salen", "a como me salen",
+                "en cuanto salen", "en cuanto me salen", "en cuanto quedan", "cuanto me salen",
+                "total por", "cuanto es por", "cuanto son");
     }
 
     private boolean isPhotoQuery(String norm) {

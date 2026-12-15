@@ -1140,4 +1140,37 @@ class SalesEngineServiceTest {
         assertTrue(rNoVid.text().toLowerCase().contains("no contamos con video"),
                 "Debe aclarar transparentemente que no cuenta con video de momento: " + rNoVid.text());
     }
+
+    @Test
+    @DisplayName("Cotización en checkout: 'cuanto por 2' y 'cuanto por 2 sillas' en paso NAME responde el precio total sin pedir guía como error")
+    void testCuantoPor2DuringNameStepReturnsQuoteInsteadOfGuideError() {
+        when(productRepo.findActiveByTenant("tenant-hn-muebles")).thenReturn(List.of(wynnChair));
+
+        String cid = "client-cuanto2-" + UUID.randomUUID();
+        // 1. Cliente inicia intención de compra -> sesión queda en NAME esperando nombre completo
+        BotReply rStart = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "Quiero comprar 1 silla Wynn", null
+        ));
+        assertEquals(CheckoutStep.NAME, rStart.step());
+
+        // 2. Cliente pregunta sin signo de interrogación: "cuanto por 2"
+        BotReply rQuote1 = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "cuanto por 2", null
+        ));
+        assertFalse(rQuote1.text().toLowerCase().contains("para registrar tu guía"),
+                "NO debe responder error de guía ante 'cuanto por 2': " + rQuote1.text());
+        assertTrue(rQuote1.text().contains("5,900") || rQuote1.text().contains("5900"),
+                "Debe calcular y mostrar el total por 2 unidades (L.5,900): " + rQuote1.text());
+        assertNotNull(rQuote1.orderDraft());
+        assertEquals(2, rQuote1.orderDraft().quantity, "Debe actualizar el borrador a 2 unidades");
+
+        // 3. Cliente pregunta nuevamente: "cuanto por 2 sillas"
+        BotReply rQuote2 = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "cuanto por 2 sillas", null
+        ));
+        assertFalse(rQuote2.text().toLowerCase().contains("para registrar tu guía"),
+                "NO debe responder error de guía ante 'cuanto por 2 sillas': " + rQuote2.text());
+        assertTrue(rQuote2.text().contains("5,900") || rQuote2.text().contains("5900"),
+                "Debe mostrar el total por 2 sillas: " + rQuote2.text());
+    }
 }
