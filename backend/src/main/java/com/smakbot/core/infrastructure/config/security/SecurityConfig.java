@@ -1,5 +1,6 @@
 package com.smakbot.core.infrastructure.config.security;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -9,6 +10,7 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.annotation.web.configurers.HeadersConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -27,9 +29,13 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final String adminOrigins;
 
-    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
+    public SecurityConfig(
+            JwtAuthenticationFilter jwtAuthenticationFilter,
+            @Value("${smakbot.cors.admin-origins:*}") String adminOrigins) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.adminOrigins = adminOrigins;
     }
 
     @Bean
@@ -37,18 +43,32 @@ public class SecurityConfig {
         http
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .csrf(AbstractHttpConfigurer::disable)
+                .headers(headers -> headers
+                        .contentTypeOptions(org.springframework.security.config.Customizer.withDefaults())
+                        .frameOptions(HeadersConfigurer.FrameOptionsConfig::deny)
+                )
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        // Endpoints públicos de autenticación, chat widget, webhook de WhatsApp, imágenes y Swagger
-                        .requestMatchers("/api/v1/auth/**").permitAll()
+                        // Autenticación: login es público; me/logout/change-password requieren JWT válido
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/login").permitAll()
+                        .requestMatchers("/api/v1/auth/**").authenticated()
+                        // Widget público y webhook de WhatsApp Meta
                         .requestMatchers("/api/v1/chat/**").permitAll()
                         .requestMatchers("/api/v1/whatsapp/**").permitAll()
-                        .requestMatchers("/api/v1/images/**").permitAll()
-                        .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**", "/actuator/**").permitAll()
-                        // Endpoints administrativos protegidos con JWT
+                        // Imágenes: lectura pública para WhatsApp/Web, subida protegida por JWT
+                        .requestMatchers(HttpMethod.GET, "/api/v1/images/file/**").permitAll()
+                        .requestMatchers("/api/v1/images/**").authenticated()
+                        // Healthcheck público; resto de Actuator protegido a SUPER_ADMIN
+                        .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers("/actuator/**").hasRole("SUPER_ADMIN")
+                        // Documentación OpenAPI / Swagger
+                        .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
+                        // Consola Super Admin: exclusiva para ROLE_SUPER_ADMIN
+                        .requestMatchers("/api/v1/admin/super/**").hasRole("SUPER_ADMIN")
+                        // Panel administrativo general: cualquier usuario autenticado (aislado por TenantSecurityContext)
                         .requestMatchers("/api/v1/admin/**").authenticated()
-                        .anyRequest().permitAll()
+                        .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
@@ -67,16 +87,30 @@ public class SecurityConfig {
 
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
-        CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOriginPatterns(List.of("*")); // Permite localhost:4200 y cualquier origen
-        config.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
-        config.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "X-Tenant-ID", "X-Session-ID", "Accept", "Origin"));
-        config.setExposedHeaders(List.of("Authorization"));
-        config.setAllowCredentials(false);
-        config.setMaxAge(3600L);
-
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-        source.registerCorsConfiguration("/**", config);
+
+        // 1. Widget web embebido y webhooks públicos: permite cualquier origen
+        CorsConfiguration publicConfig = new CorsConfiguration();
+        publicConfig.setAllowedOriginPatterns(List.of("*"));
+        publicConfig.setAllowedMethods(Arrays.asList("GET", "POST", "OPTIONS"));
+        publicConfig.setAllowedHeaders(Arrays.asList("Content-Type", "X-Tenant-ID", "X-Session-ID", "Accept", "Origin"));
+        publicConfig.setAllowCredentials(false);
+        source.registerCorsConfiguration("/api/v1/chat/**", publicConfig);
+        source.registerCorsConfiguration("/api/v1/images/file/**", publicConfig);
+
+        // 2. Panel administrativo y Auth: respeta ADMIN_ORIGINS configurado (o * si explícitamente se indica)
+        CorsConfiguration adminConfig = new CorsConfiguration();
+        List<String> origins = Arrays.stream(adminOrigins.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+        adminConfig.setAllowedOriginPatterns(origins.isEmpty() ? List.of("*") : origins);
+        adminConfig.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
+        adminConfig.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "X-Tenant-ID", "X-Session-ID", "Accept", "Origin"));
+        adminConfig.setExposedHeaders(List.of("Authorization"));
+        adminConfig.setAllowCredentials(false);
+        source.registerCorsConfiguration("/**", adminConfig);
+
         return source;
     }
 }

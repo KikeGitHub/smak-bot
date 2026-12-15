@@ -13,4 +13,6 @@ public interface SpringDataProductRepository extends JpaRepository<ProductEntity
     List<ProductEntity> findByTenantIdAndActiveTrue(String tenantId);
     boolean existsByTenantIdAndSkuIgnoreCase(String tenantId, String sku);
     Optional<ProductEntity> findByTenantIdAndSkuIgnoreCase(String tenantId, String sku);
+    long countByTenantId(String tenantId);
+    long countByTenantIdAndActiveTrue(String tenantId);
 }

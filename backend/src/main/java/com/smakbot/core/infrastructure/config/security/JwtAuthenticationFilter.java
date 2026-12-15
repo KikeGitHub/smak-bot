@@ -40,16 +40,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 return;
             }
             String username = jwtTokenProvider.getUsername(token);
-            String role = jwtTokenProvider.getRole(token);
+            String rawRole = jwtTokenProvider.getRole(token);
+            String normalizedRole = normalizeRole(rawRole);
             String tenantId = jwtTokenProvider.getTenantId(token);
 
             List<SimpleGrantedAuthority> authorities = Collections.singletonList(
-                    new SimpleGrantedAuthority(role != null ? role : "ROLE_TENANT_ADMIN")
+                    new SimpleGrantedAuthority(normalizedRole)
             );
 
             AuthenticatedUser principal = new AuthenticatedUser(
                     username,
-                    role,
+                    normalizedRole,
                     tenantId,
                     jwtTokenProvider.getFullName(token)
             );
@@ -61,6 +62,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private String normalizeRole(String role) {
+        if (!StringUtils.hasText(role)) {
+            return "ROLE_TENANT_ADMIN";
+        }
+        String upper = role.trim().toUpperCase();
+        return upper.startsWith("ROLE_") ? upper : "ROLE_" + upper;
     }
 
     private String resolveToken(HttpServletRequest request) {
@@ -76,5 +85,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String role,
             String tenantId,
             String fullName
-    ) {}
+    ) {
+        public boolean isSuperAdmin() {
+            return "ROLE_SUPER_ADMIN".equalsIgnoreCase(role) || "SUPER_ADMIN".equalsIgnoreCase(role);
+        }
+    }
 }

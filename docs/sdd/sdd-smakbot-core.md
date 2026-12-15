@@ -267,8 +267,19 @@ Se ejecutará la suite `tests/e2e/sales-flow-oracle.spec.ts`:
 - [x] **Bridge Pattern:** Desacoplamiento total de UI mediante `ChatWidgetRepositoryPort`.
 - [x] **Hexagonal Backend:** Puertos y adaptadores independientes de frameworks.
 - [x] **Zero Regressions:** Contratos idénticos a los validados en la Fase 0.
+- [x] **Multi-Tenant Security & Super Admin SaaS:** Aislamiento JWT anti-IDOR, rate limiting en login y consola Super Admin completa.
 
 ---
 
-🛑 **PUNTO DE CONTROL HUMANO #1 (GATE DE APROBACIÓN DEL SDD):**
-El Arquitecto Humano debe revisar este diseño inmutable en `/docs/sdd/sdd-smakbot-core.md` y emitir su autorización formal para proceder con la **Fase 3 (Construcción e Integración Fullstack)**.
+## 8. Mapa de SDDs por Módulo (Arquitectura Modular)
+
+Para facilitar el mantenimiento evolutivo, el diseño detallado se desglosa por módulo en `/docs/sdd/`:
+
+| Módulo | Documento SDD | Alcance |
+| :--- | :--- | :--- |
+| **Core & Arquitectura Base** | [sdd-smakbot-core.md](./sdd-smakbot-core.md) | Hexagonal Backend, esquema DDL base y Bridge Pattern. |
+| **Seguridad, JWT y Multi-Tenancy** | [sdd-security-auth-jwt-multitenancy.md](./sdd-security-auth-jwt-multitenancy.md) | Autenticación en PostgreSQL (`app_users`), BCrypt, `JwtTokenProvider`, `LoginRateLimitService`, `JwtBlacklistService` y aislamiento `TenantSecurityContext`. |
+| **Consola Super Admin SaaS** | [sdd-superadmin-saas-console.md](./sdd-superadmin-saas-console.md) | CRUD de Tenants, CRUD de Usuarios, configuración WhatsApp Cloud API y métricas globales SaaS (BE + FE). |
+| **Motor Conversacional IA v2** | [sdd-backend-conversational-engine-v2.md](./sdd-backend-conversational-engine-v2.md) | Orquestación OpenAI, Google Maps resolver, fotos, mayoreo, RTN y políticas de entrega. |
+| **Frontend Chat Widget v2** | [sdd-frontend-chat-widget-v2.md](./sdd-frontend-chat-widget-v2.md) | Widget conversacional web, audio STT/TTS, ubicación GPS y tarjetas interactivas. |
+| **Redis y Rendimiento** | [sdd-redis-and-performance.md](./sdd-redis-and-performance.md) | Caché de sesiones, idempotencia de webhooks WhatsApp y blacklist JWT. |

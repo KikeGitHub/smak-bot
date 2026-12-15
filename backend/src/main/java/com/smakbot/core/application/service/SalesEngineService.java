@@ -100,6 +100,11 @@ public class SalesEngineService implements ProcessMessageUseCase {
         Tenant tenant = tenantRepo.findById(tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Tenant no encontrado: " + tenantId));
 
+        if (!tenant.active()) {
+            return BotReply.text("Este asistente comercial se encuentra temporalmente inactivo. Por favor intenta más tarde.")
+                    .build(CheckoutStep.IDLE);
+        }
+
         List<Product> catalog = productRepo.findActiveByTenant(tenantId);
         String sessionId = msg.sessionId();
         ChatSession session = sessionRepo.findById(sessionId)

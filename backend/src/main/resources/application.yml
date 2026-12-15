@@ -36,6 +36,13 @@ spring:
       connect-timeout: 2000ms
 
 smakbot:
+  jwt:
+    # En producción (profile=prod) debe proveerse vía variable de entorno JWT_SECRET (>= 32 bytes)
+    secret: ${JWT_SECRET:}
+    expiration-ms: ${JWT_EXPIRATION_MS:28800000}
+  security:
+    login-max-attempts: ${LOGIN_MAX_ATTEMPTS:5}
+    login-window-minutes: ${LOGIN_WINDOW_MINUTES:15}
   cors:
     # Orígenes permitidos para el panel administrativo (el widget /api/v1/chat/** acepta cualquier origen)
     admin-origins: ${ADMIN_ORIGINS:http://localhost:4200}

@@ -34,20 +34,9 @@ export class LoginComponent implements OnInit {
     this.showPassword = !this.showPassword;
   }
 
-  quickSelectAccount(type: 'admin' | 'smak'): void {
-    if (type === 'admin') {
-      this.username = 'admin';
-      this.password = '123qwe...';
-    } else {
-      this.username = 'SMAK-Admin';
-      this.password = 'Admin123';
-    }
-    this.errorMessage = '';
-  }
-
   onSubmit(): void {
     const u = this.username.trim();
-    const p = this.password.trim();
+    const p = this.password;
 
     if (!u || !p) {
       this.errorMessage = 'Por favor ingrese usuario y contraseña.';
@@ -58,7 +47,7 @@ export class LoginComponent implements OnInit {
     this.errorMessage = '';
 
     this.authService.login({ username: u, password: p }).subscribe({
-      next: (res) => {
+      next: () => {
         this.loading = false;
         this.router.navigate(['/admin']);
       },

@@ -5,6 +5,7 @@ import com.smakbot.core.domain.model.OrderStatus;
 import com.smakbot.core.domain.ports.in.ManageOrderUseCase;
 import com.smakbot.core.infrastructure.adapter.in.web.dto.AdminOrderDto;
 import com.smakbot.core.infrastructure.adapter.in.web.dto.UpdateOrderStatusRequest;
+import com.smakbot.core.infrastructure.config.security.TenantSecurityContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ResponseEntity;
@@ -35,9 +36,10 @@ public class AdminOrderController {
     @Operation(summary = "Listar pedidos del tenant",
                description = "Obtiene los pedidos registrados en PostgreSQL para el panel administrativo")
     public ResponseEntity<List<AdminOrderDto>> listOrders(
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId) {
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId) {
 
-        List<Order> orders = manageOrderUseCase.listOrders(tenantId);
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+        List<Order> orders = manageOrderUseCase.listOrders(authorizedTenant);
         List<AdminOrderDto> dtos = orders.stream().map(this::mapToDto).collect(Collectors.toList());
         return ResponseEntity.ok(dtos);
     }
@@ -46,10 +48,11 @@ public class AdminOrderController {
     @Operation(summary = "Actualizar estado, guía o cancelación de pedido",
                description = "Permite cambiar el estado de la orden, asignar número de guía CAEX o registrar cancelación con motivo")
     public ResponseEntity<AdminOrderDto> updateStatus(
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId,
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId,
             @PathVariable("id") UUID id,
             @RequestBody UpdateOrderStatusRequest request) {
 
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
         OrderStatus newStatus = null;
         if (request.getStatus() != null) {
             try {
@@ -60,7 +63,7 @@ public class AdminOrderController {
         }
 
         Order updated = manageOrderUseCase.updateStatus(
-                tenantId,
+                authorizedTenant,
                 id,
                 newStatus,
                 request.getTrackingNumber(),

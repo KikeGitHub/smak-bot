@@ -1,7 +1,7 @@
-import { Injectable, Inject, Optional } from '@angular/core';
+import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { BehaviorSubject, Observable, of, throwError } from 'rxjs';
-import { catchError, map, tap } from 'rxjs/operators';
+import { BehaviorSubject, Observable, throwError } from 'rxjs';
+import { catchError, tap } from 'rxjs/operators';
 import { Router } from '@angular/router';
 import { environment } from '../../environments/environment';
 
@@ -71,22 +71,38 @@ export class AuthService {
 
   login(credentials: LoginRequest): Observable<AuthResponse> {
     const url = `${this.baseUrl}/api/v1/auth/login`;
-
     return this.http.post<AuthResponse>(url, credentials).pipe(
       tap((res) => this.handleAuthSuccess(res)),
       catchError((err) => {
-        // Fallback Dual Bridge (SDOP Framework): si el backend no está disponible, valida localmente
-        const fallback = this.fallbackLocalLogin(credentials);
-        if (fallback) {
-          this.handleAuthSuccess(fallback);
-          return of(fallback);
-        }
-        return throwError(() => err?.error?.error || 'Credenciales incorrectas. Verifique usuario o contraseña.');
+        const msg = err?.error?.error || err?.error?.message || 'Credenciales incorrectas o servicio no disponible.';
+        return throwError(() => msg);
       })
     );
   }
 
-  logout(): void {
+  changePassword(currentPassword: string, newPassword: string): Observable<{ message: string }> {
+    const url = `${this.baseUrl}/api/v1/auth/change-password`;
+    return this.http.post<{ message: string }>(url, { currentPassword, newPassword }).pipe(
+      catchError((err) => {
+        const msg = err?.error?.error || err?.error?.message || 'No se pudo cambiar la contraseña.';
+        return throwError(() => msg);
+      })
+    );
+  }
+
+  logout(notifyBackend: boolean = true): void {
+    const token = this.getToken();
+    if (notifyBackend && token) {
+      this.http.post(`${this.baseUrl}/api/v1/auth/logout`, {}).subscribe({
+        next: () => this.clearSession(),
+        error: () => this.clearSession()
+      });
+    } else {
+      this.clearSession();
+    }
+  }
+
+  private clearSession(): void {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(this.TOKEN_KEY);
       localStorage.removeItem(this.USER_KEY);
@@ -127,60 +143,12 @@ export class AuthService {
   private isTokenExpired(token: string): boolean {
     try {
       const parts = token.split('.');
-      if (parts.length !== 3) return false;
+      if (parts.length !== 3) return true;
       const payload = JSON.parse(atob(parts[1]));
       if (!payload.exp) return false;
       return payload.exp * 1000 < Date.now();
     } catch {
-      return false;
+      return true;
     }
-  }
-
-  private fallbackLocalLogin(credentials: LoginRequest): AuthResponse | null {
-    const u = (credentials.username || '').trim();
-    const p = (credentials.password || '').trim();
-
-    // 1. Super Usuario
-    if (u.toLowerCase() === 'admin' && p === '123qwe...') {
-      return {
-        token: this.generateMockJwt('admin', 'ROLE_SUPER_ADMIN', 'smak', 'Super Administrador SMAKBOT'),
-        tokenType: 'Bearer',
-        username: 'admin',
-        fullName: 'Super Administrador SMAKBOT',
-        role: 'ROLE_SUPER_ADMIN',
-        tenantId: 'smak',
-        expiresIn: 86400
-      };
-    }
-
-    // 2. Administrador SMAK Muebles
-    if (u.toLowerCase() === 'smak-admin' && p === 'Admin123') {
-      return {
-        token: this.generateMockJwt('SMAK-Admin', 'ROLE_TENANT_ADMIN', 'smak', 'Administrador SMAK Muebles'),
-        tokenType: 'Bearer',
-        username: 'SMAK-Admin',
-        fullName: 'Administrador SMAK Muebles',
-        role: 'ROLE_TENANT_ADMIN',
-        tenantId: 'smak',
-        expiresIn: 86400
-      };
-    }
-
-    return null;
-  }
-
-  private generateMockJwt(username: string, role: string, tenantId: string, fullName: string): string {
-    const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-    const now = Math.floor(Date.now() / 1000);
-    const payload = btoa(JSON.stringify({
-      sub: username,
-      role,
-      tenantId,
-      fullName,
-      iat: now,
-      exp: now + 86400
-    }));
-    const sig = btoa('smakbot-client-simulated-signature');
-    return `${header}.${payload}.${sig}`;
   }
 }

@@ -3,6 +3,7 @@ package com.smakbot.core.infrastructure.adapter.in.web;
 import com.smakbot.core.domain.model.Product;
 import com.smakbot.core.domain.ports.in.CatalogQueryUseCase;
 import com.smakbot.core.infrastructure.adapter.in.web.dto.AdminProductDto;
+import com.smakbot.core.infrastructure.config.security.TenantSecurityContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ResponseEntity;
@@ -31,9 +32,10 @@ public class AdminCatalogController {
     @Operation(summary = "Listar catálogo del tenant",
                description = "Obtiene todos los productos activos e inventario del tenant autenticado")
     public ResponseEntity<List<AdminProductDto>> listProducts(
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId) {
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId) {
 
-        List<Product> products = catalogQueryUseCase.listProducts(tenantId);
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+        List<Product> products = catalogQueryUseCase.listProducts(authorizedTenant);
         List<AdminProductDto> dtos = products.stream().map(this::mapToDto).collect(Collectors.toList());
         return ResponseEntity.ok(dtos);
     }
@@ -42,12 +44,13 @@ public class AdminCatalogController {
     @Operation(summary = "Crear o actualizar producto",
                description = "Persiste un nuevo producto en el catálogo del tenant")
     public ResponseEntity<AdminProductDto> createOrUpdateProduct(
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId,
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId,
             @RequestBody AdminProductDto dto) {
 
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
         Product domain = new Product(
                 dto.getId(),
-                tenantId,
+                authorizedTenant,
                 dto.getSku(),
                 dto.getName(),
                 dto.getDescription(),
@@ -71,12 +74,13 @@ public class AdminCatalogController {
     @Operation(summary = "Modificar producto existente", description = "Actualiza las especificaciones, precio o stock del producto")
     public ResponseEntity<AdminProductDto> updateProduct(
             @org.springframework.web.bind.annotation.PathVariable("id") java.util.UUID id,
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId,
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId,
             @RequestBody AdminProductDto dto) {
 
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
         Product domain = new Product(
                 id,
-                tenantId,
+                authorizedTenant,
                 dto.getSku(),
                 dto.getName(),
                 dto.getDescription(),
@@ -100,9 +104,10 @@ public class AdminCatalogController {
     @Operation(summary = "Eliminar producto del catálogo", description = "Remueve un producto del catálogo del tenant")
     public ResponseEntity<Void> deleteProduct(
             @org.springframework.web.bind.annotation.PathVariable("id") java.util.UUID id,
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId) {
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId) {
 
-        catalogQueryUseCase.deleteProduct(id);
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+        catalogQueryUseCase.deleteProduct(authorizedTenant, id);
         return ResponseEntity.noContent().build();
     }
 
@@ -111,9 +116,10 @@ public class AdminCatalogController {
     public ResponseEntity<AdminProductDto> toggleStatus(
             @org.springframework.web.bind.annotation.PathVariable("id") java.util.UUID id,
             @org.springframework.web.bind.annotation.RequestParam("active") boolean active,
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId) {
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId) {
 
-        Product updated = catalogQueryUseCase.toggleProductStatus(id, active);
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+        Product updated = catalogQueryUseCase.toggleProductStatus(authorizedTenant, id, active);
         return ResponseEntity.ok(mapToDto(updated));
     }
 

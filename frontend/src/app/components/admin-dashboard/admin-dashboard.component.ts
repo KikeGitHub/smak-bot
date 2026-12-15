@@ -14,6 +14,15 @@ import {
 
 import { RouterModule } from '@angular/router';
 import { AuthService, AuthUser } from '../../services/auth.service';
+import {
+  GlobalMetricsDTO,
+  SuperAdminService,
+  TenantSummaryDTO,
+  UpsertTenantRequest,
+  UserSummaryDTO,
+  WhatsAppConfigRequest,
+  WhatsAppConfigViewDTO
+} from '../../services/super-admin.service';
 
 @Component({
   selector: 'app-admin-dashboard',
@@ -24,22 +33,77 @@ import { AuthService, AuthUser } from '../../services/auth.service';
 })
 export class AdminDashboardComponent implements OnInit {
 
-  // Autenticación de Acceso Administrativo (Acceso directo para pruebas / demo)
-  isAuthenticated: boolean = true;
-  usernameInput: string = 'admin';
-  passwordInput: string = 'admin123';
-  loginError: string = '';
-
-  // Tenant Activo (SMAK Muebles como principal)
+  // Tenant Activo (SMAK Muebles por defecto para Super Admin; fijado por JWT para Tenant Admin)
   tenantId: string = 'smak';
   tenants: TenantDTO[] = [
-    { id: 'smak', name: 'SMAK Muebles', category: 'Muebles y hogar', initials: 'S', accent: '#0e7a62' },
-    { id: 'calzado', name: 'Calzado Express', category: 'Calzado y moda', initials: 'C', accent: '#2563eb' }
+    { id: 'smak', name: 'SMAK Muebles', category: 'Muebles y hogar', initials: 'S', accent: '#0e7a62' }
   ];
   activeTenant: TenantDTO = this.tenants[0];
 
-  // Navegación por Módulos
-  activeSection: 'catalogo' | 'preguntas' | 'campanas' | 'sinonimos' | 'simulador' | 'pedidos' = 'catalogo';
+  // Navegación por Módulos (incluye consola exclusiva Super Admin)
+  activeSection:
+    | 'catalogo'
+    | 'preguntas'
+    | 'campanas'
+    | 'sinonimos'
+    | 'simulador'
+    | 'pedidos'
+    | 'super-metrics'
+    | 'super-tenants'
+    | 'super-users' = 'catalogo';
+
+  // ==========================================
+  // CONSOLA SUPER ADMIN SAAS (Métricas, Tenants, Usuarios)
+  // ==========================================
+  globalMetrics: GlobalMetricsDTO | null = null;
+  superTenants: TenantSummaryDTO[] = [];
+  superUsers: UserSummaryDTO[] = [];
+  superLoading: boolean = false;
+  superTenantSearch: string = '';
+  superTenantStatusFilter: 'all' | 'active' | 'suspended' = 'all';
+  superUserSearch: string = '';
+  superUserTenantFilter: string = 'all';
+
+  // MODAL: Crear / Editar Tenant
+  isTenantModalOpen: boolean = false;
+  isEditingTenant: boolean = false;
+  tenantForm: UpsertTenantRequest = this.getEmptyTenantForm();
+  tenantFormError: string = '';
+
+  // MODAL: Configurar WhatsApp por Tenant
+  isWhatsAppModalOpen: boolean = false;
+  waModalTenantId: string = '';
+  waModalTenantName: string = '';
+  waCurrentView: WhatsAppConfigViewDTO | null = null;
+  waForm: WhatsAppConfigRequest = { phoneNumberId: '', wabaId: '', accessToken: '', verifyToken: '', appSecret: '' };
+  waFormError: string = '';
+
+  // MODAL: Crear / Editar Usuario
+  isUserModalOpen: boolean = false;
+  isEditingUser: boolean = false;
+  editingUserId: string | null = null;
+  userForm = {
+    username: '',
+    password: '',
+    fullName: '',
+    role: 'ROLE_TENANT_ADMIN',
+    tenantId: 'smak',
+    active: true
+  };
+  userFormError: string = '';
+
+  // MODAL: Restablecer contraseña de usuario (Super Admin)
+  isResetPwdModalOpen: boolean = false;
+  resetPwdUser: UserSummaryDTO | null = null;
+  resetPwdValue: string = '';
+  resetPwdError: string = '';
+
+  // MODAL: Cambiar mi propia contraseña (Todos los usuarios)
+  isChangeMyPwdModalOpen: boolean = false;
+  myCurrentPwd: string = '';
+  myNewPwd: string = '';
+  myConfirmPwd: string = '';
+  myPwdError: string = '';
 
   // Datos del Negocio
   products: ProductDTO[] = [];
@@ -135,6 +199,7 @@ export class AdminDashboardComponent implements OnInit {
   constructor(
     @Inject(CHAT_WIDGET_REPOSITORY_PORT) private readonly chatRepo: ChatWidgetRepositoryPort,
     public readonly authService: AuthService,
+    private readonly superAdminService: SuperAdminService,
     private readonly http: HttpClient
   ) {}
 
@@ -148,6 +213,11 @@ export class AdminDashboardComponent implements OnInit {
 
     this.loadTenants();
     this.loadAllData();
+
+    // Si es Super Admin, precargar consola global SaaS
+    if (this.authService.isSuperAdmin()) {
+      this.loadSuperAdminData();
+    }
   }
 
   logout(): void {
@@ -216,8 +286,25 @@ export class AdminDashboardComponent implements OnInit {
     this.notify(`Comercio cambiado a ${this.activeTenant.name}`);
   }
 
-  setSection(section: 'catalogo' | 'preguntas' | 'campanas' | 'sinonimos' | 'simulador' | 'pedidos'): void {
+  setSection(
+    section:
+      | 'catalogo'
+      | 'preguntas'
+      | 'campanas'
+      | 'sinonimos'
+      | 'simulador'
+      | 'pedidos'
+      | 'super-metrics'
+      | 'super-tenants'
+      | 'super-users'
+  ): void {
+    if (section.startsWith('super-') && !this.authService.isSuperAdmin()) {
+      return;
+    }
     this.activeSection = section;
+    if (section.startsWith('super-')) {
+      this.loadSuperAdminData();
+    }
   }
 
   notify(msg: string): void {
@@ -997,5 +1084,366 @@ export class AdminDashboardComponent implements OnInit {
         }
       });
     }
+  }
+
+  // ==========================================
+  // CONSOLA SUPER ADMIN SAAS
+  // ==========================================
+  loadSuperAdminData(): void {
+    if (!this.authService.isSuperAdmin()) return;
+    this.superLoading = true;
+    this.superAdminService.getGlobalMetrics().subscribe({
+      next: (m) => {
+        this.globalMetrics = m;
+        this.superLoading = false;
+      },
+      error: () => { this.superLoading = false; }
+    });
+    this.superAdminService.listTenants().subscribe({
+      next: (list) => { this.superTenants = list || []; }
+    });
+    this.superAdminService.listUsers().subscribe({
+      next: (users) => { this.superUsers = users || []; }
+    });
+  }
+
+  get filteredSuperTenants(): TenantSummaryDTO[] {
+    let list = this.superTenants;
+    if (this.superTenantStatusFilter === 'active') {
+      list = list.filter(t => t.active);
+    } else if (this.superTenantStatusFilter === 'suspended') {
+      list = list.filter(t => !t.active);
+    }
+    const q = this.superTenantSearch.trim().toLowerCase();
+    if (q) {
+      list = list.filter(t =>
+        t.id.toLowerCase().includes(q) ||
+        t.name.toLowerCase().includes(q) ||
+        (t.businessType || '').toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }
+
+  get filteredSuperUsers(): UserSummaryDTO[] {
+    let list = this.superUsers;
+    if (this.superUserTenantFilter !== 'all') {
+      if (this.superUserTenantFilter === 'GLOBAL') {
+        list = list.filter(u => u.role === 'ROLE_SUPER_ADMIN');
+      } else {
+        list = list.filter(u => u.tenantId === this.superUserTenantFilter);
+      }
+    }
+    const q = this.superUserSearch.trim().toLowerCase();
+    if (q) {
+      list = list.filter(u =>
+        u.username.toLowerCase().includes(q) ||
+        u.fullName.toLowerCase().includes(q) ||
+        (u.tenantName || '').toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }
+
+  manageTenantWorkspace(tenantId: string): void {
+    this.onTenantChange(tenantId);
+    this.activeSection = 'catalogo';
+  }
+
+  // --- TENANTS CRUD ---
+  getEmptyTenantForm(): UpsertTenantRequest {
+    return {
+      id: '',
+      name: '',
+      country: 'HN',
+      currency: 'L.',
+      phoneContact: '',
+      active: true,
+      businessType: '',
+      botPersona: '',
+      scopePolicy: '',
+      orderPrefix: '',
+      initialAdminUsername: '',
+      initialAdminPassword: '',
+      initialAdminFullName: ''
+    };
+  }
+
+  openNewTenantModal(): void {
+    this.isEditingTenant = false;
+    this.tenantForm = this.getEmptyTenantForm();
+    this.tenantFormError = '';
+    this.isTenantModalOpen = true;
+  }
+
+  openEditTenantModal(t: TenantSummaryDTO): void {
+    this.isEditingTenant = true;
+    this.tenantForm = {
+      id: t.id,
+      name: t.name,
+      country: t.country || 'HN',
+      currency: t.currency || 'L.',
+      phoneContact: t.phoneContact || '',
+      active: t.active,
+      businessType: t.businessType || '',
+      botPersona: t.botPersona || '',
+      scopePolicy: t.scopePolicy || '',
+      orderPrefix: t.orderPrefix || ''
+    };
+    this.tenantFormError = '';
+    this.isTenantModalOpen = true;
+  }
+
+  closeTenantModal(): void {
+    this.isTenantModalOpen = false;
+  }
+
+  saveTenant(): void {
+    this.tenantFormError = '';
+    if (!this.tenantForm.id?.trim() || !this.tenantForm.name?.trim()) {
+      this.tenantFormError = 'El ID (slug) y el nombre del comercio son obligatorios.';
+      return;
+    }
+
+    const obs = this.isEditingTenant
+      ? this.superAdminService.updateTenant(this.tenantForm.id, this.tenantForm)
+      : this.superAdminService.createTenant(this.tenantForm);
+
+    obs.subscribe({
+      next: () => {
+        this.isTenantModalOpen = false;
+        this.loadSuperAdminData();
+        this.loadTenants();
+        this.notify(this.isEditingTenant ? 'Comercio actualizado en PostgreSQL.' : 'Nuevo comercio dado de alta exitosamente.');
+      },
+      error: (err) => {
+        this.tenantFormError = err?.error?.message || err?.error?.error || 'Error guardando el comercio.';
+      }
+    });
+  }
+
+  toggleTenantActive(t: TenantSummaryDTO): void {
+    const nextState = !t.active;
+    const actionLabel = nextState ? 'activar' : 'suspender (pausará su bot y acceso)';
+    if (!confirm(`¿Seguro que deseas ${actionLabel} al comercio "${t.name}"?`)) return;
+
+    this.superAdminService.toggleTenantStatus(t.id, nextState).subscribe({
+      next: () => {
+        this.loadSuperAdminData();
+        this.loadTenants();
+        this.notify(`Comercio "${t.name}" ${nextState ? 'activado' : 'suspendido'}.`);
+      },
+      error: (err) => this.notify(err?.error?.message || 'Error cambiando estado del comercio.')
+    });
+  }
+
+  // --- WHATSAPP CONFIG POR TENANT ---
+  openWhatsAppModal(t: TenantSummaryDTO): void {
+    this.waModalTenantId = t.id;
+    this.waModalTenantName = t.name;
+    this.waFormError = '';
+    this.waCurrentView = null;
+    this.waForm = { phoneNumberId: '', wabaId: '', accessToken: '', verifyToken: '', appSecret: '' };
+    this.isWhatsAppModalOpen = true;
+
+    this.superAdminService.getTenantWhatsApp(t.id).subscribe({
+      next: (view) => {
+        this.waCurrentView = view;
+        this.waForm = {
+          phoneNumberId: view.phoneNumberId || '',
+          wabaId: view.wabaId || '',
+          accessToken: '',
+          verifyToken: view.verifyToken || '',
+          appSecret: ''
+        };
+      }
+    });
+  }
+
+  closeWhatsAppModal(): void {
+    this.isWhatsAppModalOpen = false;
+  }
+
+  saveWhatsAppConfig(): void {
+    this.waFormError = '';
+    this.superAdminService.saveTenantWhatsApp(this.waModalTenantId, this.waForm).subscribe({
+      next: () => {
+        this.isWhatsAppModalOpen = false;
+        this.loadSuperAdminData();
+        this.notify(`Canal WhatsApp actualizado para ${this.waModalTenantName}.`);
+      },
+      error: (err) => {
+        this.waFormError = err?.error?.message || err?.error?.error || 'Error guardando configuración WhatsApp.';
+      }
+    });
+  }
+
+  // --- USUARIOS CRUD ---
+  openNewUserModal(): void {
+    this.isEditingUser = false;
+    this.editingUserId = null;
+    this.userForm = {
+      username: '',
+      password: '',
+      fullName: '',
+      role: 'ROLE_TENANT_ADMIN',
+      tenantId: this.superTenants[0]?.id || this.tenantId || 'smak',
+      active: true
+    };
+    this.userFormError = '';
+    this.isUserModalOpen = true;
+  }
+
+  openEditUserModal(u: UserSummaryDTO): void {
+    this.isEditingUser = true;
+    this.editingUserId = u.id;
+    this.userForm = {
+      username: u.username,
+      password: '',
+      fullName: u.fullName,
+      role: u.role,
+      tenantId: u.tenantId || (this.superTenants[0]?.id || 'smak'),
+      active: u.active
+    };
+    this.userFormError = '';
+    this.isUserModalOpen = true;
+  }
+
+  closeUserModal(): void {
+    this.isUserModalOpen = false;
+  }
+
+  saveUser(): void {
+    this.userFormError = '';
+    if (!this.userForm.fullName.trim()) {
+      this.userFormError = 'El nombre completo es obligatorio.';
+      return;
+    }
+
+    const assignedTenant = this.userForm.role === 'ROLE_SUPER_ADMIN' ? null : this.userForm.tenantId;
+
+    if (this.isEditingUser && this.editingUserId) {
+      this.superAdminService.updateUser(this.editingUserId, {
+        fullName: this.userForm.fullName.trim(),
+        role: this.userForm.role,
+        tenantId: assignedTenant,
+        active: this.userForm.active
+      }).subscribe({
+        next: () => {
+          this.isUserModalOpen = false;
+          this.loadSuperAdminData();
+          this.notify('Usuario actualizado correctamente.');
+        },
+        error: (err) => {
+          this.userFormError = err?.error?.message || err?.error?.error || 'Error actualizando usuario.';
+        }
+      });
+    } else {
+      if (!this.userForm.username.trim() || this.userForm.password.trim().length < 8) {
+        this.userFormError = 'El username es obligatorio y la contraseña debe tener al menos 8 caracteres.';
+        return;
+      }
+      this.superAdminService.createUser({
+        username: this.userForm.username.trim(),
+        password: this.userForm.password.trim(),
+        fullName: this.userForm.fullName.trim(),
+        role: this.userForm.role,
+        tenantId: assignedTenant,
+        active: this.userForm.active
+      }).subscribe({
+        next: () => {
+          this.isUserModalOpen = false;
+          this.loadSuperAdminData();
+          this.notify('Usuario creado y encriptado con BCrypt en PostgreSQL.');
+        },
+        error: (err) => {
+          this.userFormError = err?.error?.message || err?.error?.error || 'Error creando usuario.';
+        }
+      });
+    }
+  }
+
+  toggleUserActive(u: UserSummaryDTO): void {
+    this.superAdminService.toggleUserStatus(u.id, !u.active).subscribe({
+      next: () => {
+        this.loadSuperAdminData();
+        this.notify(`Usuario "${u.username}" ${!u.active ? 'activado' : 'desactivado'}.`);
+      },
+      error: (err) => this.notify(err?.error?.message || 'No se pudo cambiar el estado del usuario.')
+    });
+  }
+
+  deleteUser(u: UserSummaryDTO): void {
+    if (!confirm(`¿Eliminar permanentemente al usuario "${u.username}" (${u.fullName})?`)) return;
+    this.superAdminService.deleteUser(u.id).subscribe({
+      next: () => {
+        this.loadSuperAdminData();
+        this.notify(`Usuario "${u.username}" eliminado.`);
+      },
+      error: (err) => this.notify(err?.error?.message || 'No se pudo eliminar el usuario.')
+    });
+  }
+
+  // --- RESET PASSWORD (SUPER ADMIN) ---
+  openResetPwdModal(u: UserSummaryDTO): void {
+    this.resetPwdUser = u;
+    this.resetPwdValue = '';
+    this.resetPwdError = '';
+    this.isResetPwdModalOpen = true;
+  }
+
+  closeResetPwdModal(): void {
+    this.isResetPwdModalOpen = false;
+  }
+
+  submitResetPwd(): void {
+    this.resetPwdError = '';
+    if (!this.resetPwdUser || this.resetPwdValue.trim().length < 8) {
+      this.resetPwdError = 'La nueva contraseña debe tener al menos 8 caracteres.';
+      return;
+    }
+    this.superAdminService.resetUserPassword(this.resetPwdUser.id, this.resetPwdValue.trim()).subscribe({
+      next: (res) => {
+        this.isResetPwdModalOpen = false;
+        this.notify(res.message || 'Contraseña restablecida.');
+      },
+      error: (err) => {
+        this.resetPwdError = err?.error?.message || err?.error?.error || 'Error restableciendo contraseña.';
+      }
+    });
+  }
+
+  // --- CAMBIAR MI CONTRASEÑA (CUALQUIER USUARIO AUTENTICADO) ---
+  openChangeMyPwdModal(): void {
+    this.myCurrentPwd = '';
+    this.myNewPwd = '';
+    this.myConfirmPwd = '';
+    this.myPwdError = '';
+    this.isChangeMyPwdModalOpen = true;
+  }
+
+  closeChangeMyPwdModal(): void {
+    this.isChangeMyPwdModalOpen = false;
+  }
+
+  submitChangeMyPwd(): void {
+    this.myPwdError = '';
+    if (!this.myCurrentPwd || this.myNewPwd.trim().length < 8) {
+      this.myPwdError = 'La contraseña nueva debe tener al menos 8 caracteres.';
+      return;
+    }
+    if (this.myNewPwd !== this.myConfirmPwd) {
+      this.myPwdError = 'Las nuevas contraseñas no coinciden.';
+      return;
+    }
+    this.authService.changePassword(this.myCurrentPwd, this.myNewPwd.trim()).subscribe({
+      next: (res) => {
+        this.isChangeMyPwdModalOpen = false;
+        this.notify(res.message || 'Contraseña actualizada correctamente.');
+      },
+      error: (err) => {
+        this.myPwdError = typeof err === 'string' ? err : 'No se pudo actualizar la contraseña.';
+      }
+    });
   }
 }

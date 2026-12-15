@@ -39,6 +39,11 @@ public class CatalogService implements CatalogQueryUseCase {
         Product existing = productRepo.findById(id)
                 .orElseThrow(() -> new BusinessRuleException("Producto no encontrado con ID: " + id));
 
+        if (p.tenantId() != null && !p.tenantId().isBlank() && !p.tenantId().equalsIgnoreCase(existing.tenantId())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "No tiene permisos para modificar productos de otro comercio.");
+        }
+
         Product updated = new Product(
                 existing.id(),
                 existing.tenantId(),
@@ -67,9 +72,32 @@ public class CatalogService implements CatalogQueryUseCase {
 
     @Override
     @Transactional
-    public Product toggleProductStatus(java.util.UUID id, boolean active) {
+    public void deleteProduct(String tenantId, java.util.UUID id) {
         Product existing = productRepo.findById(id)
                 .orElseThrow(() -> new BusinessRuleException("Producto no encontrado con ID: " + id));
+        if (tenantId != null && !tenantId.isBlank() && !tenantId.equalsIgnoreCase(existing.tenantId())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "No tiene permisos para eliminar productos de otro comercio.");
+        }
+        productRepo.deleteById(id);
+    }
+
+    @Override
+    @Transactional
+    public Product toggleProductStatus(java.util.UUID id, boolean active) {
+        return toggleProductStatus(null, id, active);
+    }
+
+    @Override
+    @Transactional
+    public Product toggleProductStatus(String tenantId, java.util.UUID id, boolean active) {
+        Product existing = productRepo.findById(id)
+                .orElseThrow(() -> new BusinessRuleException("Producto no encontrado con ID: " + id));
+
+        if (tenantId != null && !tenantId.isBlank() && !tenantId.equalsIgnoreCase(existing.tenantId())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "No tiene permisos para modificar el estado de productos de otro comercio.");
+        }
 
         Product updated = new Product(
                 existing.id(),

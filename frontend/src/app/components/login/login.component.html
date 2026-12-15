@@ -64,32 +64,6 @@
           </div>
         </div>
 
-        <!-- QUICK CREDENTIAL CHIPS -->
-        <div class="quick-credentials-box">
-          <span class="quick-label">⚡ Cuentas del Sistema (Clic para autocompletar):</span>
-          <div class="chips-container">
-            <button
-              type="button"
-              (click)="quickSelectAccount('admin')"
-              class="account-chip chip-super"
-              [class.chip-selected]="username === 'admin'"
-            >
-              <span class="chip-badge">👑 Super Admin</span>
-              <span class="chip-user">admin</span>
-            </button>
-
-            <button
-              type="button"
-              (click)="quickSelectAccount('smak')"
-              class="account-chip chip-tenant"
-              [class.chip-selected]="username === 'SMAK-Admin'"
-            >
-              <span class="chip-badge">🛋️ SMAK Muebles</span>
-              <span class="chip-user">SMAK-Admin</span>
-            </button>
-          </div>
-        </div>
-
         <!-- SUBMIT BUTTON -->
         <button type="submit" class="submit-btn" [disabled]="loading">
           <span *ngIf="!loading">Ingresar al Panel Administrativo →</span>

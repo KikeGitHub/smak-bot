@@ -16,6 +16,10 @@ public interface CatalogQueryUseCase {
 
     void deleteProduct(UUID id);
 
+    void deleteProduct(String tenantId, UUID id);
+
     Product toggleProductStatus(UUID id, boolean active);
+
+    Product toggleProductStatus(String tenantId, UUID id, boolean active);
 }
 

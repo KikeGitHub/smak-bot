@@ -64,15 +64,32 @@
         <span class="nav-label"><span>📋</span> Pedidos Registrados</span>
         <span class="nav-badge">{{ orders.length }}</span>
       </button>
+
+      <!-- CONSOLA SUPER ADMIN SAAS (EXCLUSIVO ROLE_SUPER_ADMIN) -->
+      <div class="sidebar-divider" *ngIf="authService.isSuperAdmin()">
+        <span class="section-label">👑 Consola Super Admin</span>
+      </div>
+
+      <button *ngIf="authService.isSuperAdmin()" type="button" (click)="setSection('super-metrics')" [class.active]="activeSection === 'super-metrics'" class="nav-btn nav-btn-super">
+        <span class="nav-label"><span>📊</span> Métricas SaaS</span>
+        <span class="nav-badge badge-super">{{ globalMetrics?.activeTenants ?? superTenants.length }}</span>
+      </button>
+
+      <button *ngIf="authService.isSuperAdmin()" type="button" (click)="setSection('super-tenants')" [class.active]="activeSection === 'super-tenants'" class="nav-btn nav-btn-super">
+        <span class="nav-label"><span>🏢</span> Gestión de Tenants</span>
+        <span class="nav-badge badge-super">{{ superTenants.length }}</span>
+      </button>
+
+      <button *ngIf="authService.isSuperAdmin()" type="button" (click)="setSection('super-users')" [class.active]="activeSection === 'super-users'" class="nav-btn nav-btn-super">
+        <span class="nav-label"><span>👥</span> Usuarios y Roles</span>
+        <span class="nav-badge badge-super">{{ superUsers.length }}</span>
+      </button>
     </nav>
 
     <!-- FOOTER ACTIONS -->
     <div class="sidebar-footer">
-      <button (click)="resetDemo()" type="button" class="btn-reset">
-        ↺ Restablecer datos demo de fábrica
-      </button>
       <div class="truth-box">
-        Fuente de verdad local simulando base de datos persistente.
+        🛡️ PostgreSQL Multi-Tenant + JWT + Redis Blacklist
       </div>
     </div>
   </aside>
@@ -101,6 +118,10 @@
             </span>
           </div>
         </div>
+
+        <button (click)="openChangeMyPwdModal()" type="button" class="btn-pwd" title="Cambiar mi contraseña">
+          <span>🔑 Contraseña</span>
+        </button>
 
         <button (click)="logout()" type="button" class="btn-logout" title="Cerrar Sesión">
           <span>🚪 Salir</span>
@@ -922,6 +943,275 @@
         </div>
       </section>
 
+      <!-- ==================== SECTION 7: SUPER ADMIN - MÉTRICAS SAAS ==================== -->
+      <section id="super-metrics" class="panel-section" *ngIf="activeSection === 'super-metrics' && authService.isSuperAdmin()">
+        <div class="panel-header">
+          <div>
+            <div class="title-row">
+              <h2 class="panel-title">📊 Métricas Globales de la Plataforma SaaS</h2>
+              <span class="count-pill pill-emerald" *ngIf="globalMetrics">{{ globalMetrics.activeTenants }}/{{ globalMetrics.totalTenants }} activos</span>
+            </div>
+            <p class="panel-desc">Visibilidad ejecutiva de todos tus comercios clientes, usuarios, volumen de conversaciones, pedidos e ingresos.</p>
+          </div>
+          <button (click)="loadSuperAdminData()" type="button" class="btn-primary">
+            <span>↻</span>
+            <span>Actualizar Métricas</span>
+          </button>
+        </div>
+
+        <div class="kpi-grid" *ngIf="globalMetrics">
+          <div class="kpi-card">
+            <span class="kpi-label">Tenants Activos</span>
+            <span class="kpi-value">{{ globalMetrics.activeTenants }} <small class="kpi-sub">/ {{ globalMetrics.totalTenants }}</small></span>
+            <span class="kpi-foot">{{ globalMetrics.suspendedTenants }} suspendidos</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Usuarios del Sistema</span>
+            <span class="kpi-value">{{ globalMetrics.activeUsers }} <small class="kpi-sub">/ {{ globalMetrics.totalUsers }}</small></span>
+            <span class="kpi-foot">Super Admin + Tenant Admins</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Productos en Catálogo</span>
+            <span class="kpi-value">{{ globalMetrics.totalProducts }}</span>
+            <span class="kpi-foot">Consolidado multi-tenant</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Pedidos Registrados</span>
+            <span class="kpi-value">{{ globalMetrics.totalOrders }}</span>
+            <span class="kpi-foot">Ventas totales generadas</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Sesiones de Chat</span>
+            <span class="kpi-value">{{ globalMetrics.totalChatSessions }}</span>
+            <span class="kpi-foot">{{ globalMetrics.whatsappConfiguredTenants }} con WhatsApp Meta</span>
+          </div>
+          <div class="kpi-card kpi-card-highlight">
+            <span class="kpi-label">Ingresos Confirmados</span>
+            <span class="kpi-value">L.{{ globalMetrics.totalConfirmedRevenue | number:'1.2-2' }}</span>
+            <span class="kpi-foot">Excluyendo pedidos cancelados</span>
+          </div>
+        </div>
+
+        <div class="table-card mt-4" *ngIf="globalMetrics">
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Comercio (Tenant)</th>
+                  <th>Giro</th>
+                  <th>Estado</th>
+                  <th>Productos</th>
+                  <th>Usuarios</th>
+                  <th>Sesiones</th>
+                  <th>Pedidos</th>
+                  <th>Ingresos</th>
+                  <th>WhatsApp</th>
+                  <th class="text-center">Acceso</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let m of globalMetrics.tenants" class="table-row">
+                  <td>
+                    <div class="prod-name">{{ m.tenantName }}</div>
+                    <div class="text-xs font-mono text-slate-500">{{ m.tenantId }}</div>
+                  </td>
+                  <td>{{ m.businessType || 'Comercio' }}</td>
+                  <td>
+                    <span class="badge" [ngClass]="m.active ? 'badge-in-stock' : 'badge-out-stock'">
+                      {{ m.active ? 'Activo' : 'Suspendido' }}
+                    </span>
+                  </td>
+                  <td>{{ m.activeProductCount }} / {{ m.productCount }}</td>
+                  <td>{{ m.userCount }}</td>
+                  <td>{{ m.chatSessionCount }}</td>
+                  <td>
+                    <span>{{ m.orderCount }}</span>
+                    <small *ngIf="m.cancelledOrderCount > 0" class="text-xs text-rose-600"> ({{ m.cancelledOrderCount }} canc.)</small>
+                  </td>
+                  <td class="font-semibold">{{ m.currency || 'L.' }}{{ m.confirmedRevenue | number:'1.2-2' }}</td>
+                  <td>
+                    <span class="badge" [ngClass]="m.whatsappConfigured ? 'badge-in-stock' : 'badge-amber'">
+                      {{ m.whatsappConfigured ? 'Conectado' : 'Sin canal' }}
+                    </span>
+                  </td>
+                  <td class="text-center">
+                    <button (click)="manageTenantWorkspace(m.tenantId)" type="button" class="btn-secondary btn-sm">
+                      Administrar →
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SECTION 8: SUPER ADMIN - GESTIÓN DE TENANTS ==================== -->
+      <section id="super-tenants" class="panel-section" *ngIf="activeSection === 'super-tenants' && authService.isSuperAdmin()">
+        <div class="panel-header">
+          <div>
+            <div class="title-row">
+              <h2 class="panel-title">🏢 Gestión de Tenants (Comercios SaaS)</h2>
+              <span class="count-pill pill-emerald">{{ superTenants.length }} comercios</span>
+            </div>
+            <p class="panel-desc">Da de alta nuevos negocios, configura su identidad de IA, canal de WhatsApp Meta o suspende su acceso inmediatamente.</p>
+          </div>
+          <button (click)="openNewTenantModal()" type="button" class="btn-primary">
+            <span>＋</span>
+            <span>Nuevo Comercio (Tenant)</span>
+          </button>
+        </div>
+
+        <div class="table-toolbar">
+          <div class="search-input-wrap">
+            <span class="search-icon">🔍</span>
+            <input type="text" [(ngModel)]="superTenantSearch" placeholder="Buscar por ID, nombre o giro de negocio..." class="table-search-input" />
+          </div>
+          <div class="toolbar-filters">
+            <div class="filter-group">
+              <label class="toolbar-label">Estado:</label>
+              <select [(ngModel)]="superTenantStatusFilter" class="toolbar-select">
+                <option value="all">Todos</option>
+                <option value="active">Solo Activos</option>
+                <option value="suspended">Solo Suspendidos</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-card">
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>ID / Slug</th>
+                  <th>Comercio y Giro</th>
+                  <th>País / Moneda</th>
+                  <th>Prefijo Orden</th>
+                  <th>Uso (Prod / Usu / Ped)</th>
+                  <th>WhatsApp</th>
+                  <th>Estado</th>
+                  <th class="text-center">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let t of filteredSuperTenants" class="table-row">
+                  <td><span class="sku-tag">{{ t.id }}</span></td>
+                  <td>
+                    <div class="prod-name">{{ t.name }}</div>
+                    <div class="text-xs text-slate-500">{{ t.businessType || 'Comercio' }} · {{ t.phoneContact || 'Sin tel.' }}</div>
+                  </td>
+                  <td>{{ t.country || 'HN' }} ({{ t.currency || 'L.' }})</td>
+                  <td class="font-mono text-xs">{{ t.orderPrefix || 'ORD' }}</td>
+                  <td class="text-xs">
+                    {{ t.productCount }} prod · {{ t.userCount }} usu · {{ t.orderCount }} ped
+                  </td>
+                  <td>
+                    <button (click)="openWhatsAppModal(t)" type="button" class="status-toggle-badge" [ngClass]="t.whatsappConfigured ? 'badge-active-interactive' : 'badge-inactive-interactive'">
+                      <span>{{ t.whatsappConfigured ? '📱 Configurado' : '⚙ Configurar' }}</span>
+                    </button>
+                  </td>
+                  <td>
+                    <button (click)="toggleTenantActive(t)" type="button" class="status-toggle-badge" [ngClass]="t.active ? 'badge-active-interactive' : 'badge-inactive-interactive'">
+                      <span class="status-dot"></span>
+                      <span>{{ t.active ? 'Activo' : 'Suspendido' }}</span>
+                    </button>
+                  </td>
+                  <td class="text-center actions-cell">
+                    <div class="action-buttons-group">
+                      <button (click)="manageTenantWorkspace(t.id)" type="button" class="btn-icon" title="Abrir catálogo y pedidos de este comercio">📂</button>
+                      <button (click)="openEditTenantModal(t)" type="button" class="btn-icon" title="Editar comercio">✏️</button>
+                      <button (click)="openWhatsAppModal(t)" type="button" class="btn-icon" title="Configurar WhatsApp Meta">📲</button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SECTION 9: SUPER ADMIN - GESTIÓN DE USUARIOS ==================== -->
+      <section id="super-users" class="panel-section" *ngIf="activeSection === 'super-users' && authService.isSuperAdmin()">
+        <div class="panel-header">
+          <div>
+            <div class="title-row">
+              <h2 class="panel-title">👥 Gestión de Usuarios y Roles (PostgreSQL)</h2>
+              <span class="count-pill pill-emerald">{{ superUsers.length }} usuarios</span>
+            </div>
+            <p class="panel-desc">Crea cuentas para cada Tenant Admin o nuevos Super Administradores, restablece contraseñas con BCrypt y revoca accesos.</p>
+          </div>
+          <button (click)="openNewUserModal()" type="button" class="btn-primary">
+            <span>＋</span>
+            <span>Nuevo Usuario</span>
+          </button>
+        </div>
+
+        <div class="table-toolbar">
+          <div class="search-input-wrap">
+            <span class="search-icon">🔍</span>
+            <input type="text" [(ngModel)]="superUserSearch" placeholder="Buscar por username, nombre completo o comercio..." class="table-search-input" />
+          </div>
+          <div class="toolbar-filters">
+            <div class="filter-group">
+              <label class="toolbar-label">Comercio:</label>
+              <select [(ngModel)]="superUserTenantFilter" class="toolbar-select">
+                <option value="all">Todos los usuarios</option>
+                <option value="GLOBAL">Solo Super Admins</option>
+                <option *ngFor="let t of superTenants" [value]="t.id">{{ t.name }} ({{ t.id }})</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-card">
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Username</th>
+                  <th>Nombre Completo</th>
+                  <th>Rol</th>
+                  <th>Comercio Asignado</th>
+                  <th>Estado</th>
+                  <th>Creado</th>
+                  <th class="text-center">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let u of filteredSuperUsers" class="table-row">
+                  <td class="font-mono font-semibold">{{ u.username }}</td>
+                  <td>{{ u.fullName }}</td>
+                  <td>
+                    <span class="user-role-tag" [ngClass]="u.role === 'ROLE_SUPER_ADMIN' ? 'role-super' : 'role-tenant'">
+                      {{ u.role === 'ROLE_SUPER_ADMIN' ? '👑 Super Admin' : '🏢 Tenant Admin' }}
+                    </span>
+                  </td>
+                  <td>
+                    <span class="font-semibold">{{ u.tenantName }}</span>
+                    <div *ngIf="u.tenantId" class="text-xs font-mono text-slate-500">{{ u.tenantId }}</div>
+                  </td>
+                  <td>
+                    <button (click)="toggleUserActive(u)" type="button" class="status-toggle-badge" [ngClass]="u.active ? 'badge-active-interactive' : 'badge-inactive-interactive'">
+                      <span class="status-dot"></span>
+                      <span>{{ u.active ? 'Activo' : 'Desactivado' }}</span>
+                    </button>
+                  </td>
+                  <td class="text-xs text-slate-500">{{ u.createdAt ? (u.createdAt | date:'short') : '—' }}</td>
+                  <td class="text-center actions-cell">
+                    <div class="action-buttons-group">
+                      <button (click)="openEditUserModal(u)" type="button" class="btn-icon" title="Editar usuario">✏️</button>
+                      <button (click)="openResetPwdModal(u)" type="button" class="btn-icon" title="Restablecer contraseña">🔑</button>
+                      <button (click)="deleteUser(u)" type="button" class="btn-icon btn-icon-danger" title="Eliminar usuario">🗑️</button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
     </div>
 
     <footer class="content-footer">
@@ -1385,5 +1675,267 @@
         <button (click)="closeAuditModal()" type="button" class="btn-cancel">Cerrar</button>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL: CREAR / EDITAR TENANT ==================== -->
+<div class="modal-backdrop" *ngIf="isTenantModalOpen">
+  <div class="modal-card max-w-2xl">
+    <div class="modal-header">
+      <div>
+        <h3 class="modal-title">{{ isEditingTenant ? '✏️ Editar Comercio (Tenant)' : '🏢 Alta de Nuevo Comercio (Tenant)' }}</h3>
+        <p class="modal-sub">Configura los datos comerciales, identidad del bot y políticas de alcance.</p>
+      </div>
+      <button (click)="closeTenantModal()" class="btn-close">✕</button>
+    </div>
+
+    <form (ngSubmit)="saveTenant()" class="modal-form">
+      <div class="form-error-banner" *ngIf="tenantFormError">⚠️ {{ tenantFormError }}</div>
+
+      <div class="form-grid-2">
+        <label class="field">
+          <span class="field-label">ID / Slug del Comercio <span class="required">*</span></span>
+          <input [(ngModel)]="tenantForm.id" name="tenantId" required [disabled]="isEditingTenant" placeholder="ej: tienda-norte" class="control font-mono" />
+        </label>
+        <label class="field">
+          <span class="field-label">Nombre Comercial <span class="required">*</span></span>
+          <input [(ngModel)]="tenantForm.name" name="tenantName" required placeholder="Ej: Muebles del Norte HN" class="control" />
+        </label>
+      </div>
+
+      <div class="form-grid-3">
+        <label class="field">
+          <span class="field-label">País</span>
+          <input [(ngModel)]="tenantForm.country" name="tenantCountry" placeholder="HN" class="control" />
+        </label>
+        <label class="field">
+          <span class="field-label">Moneda</span>
+          <input [(ngModel)]="tenantForm.currency" name="tenantCurrency" placeholder="L." class="control" />
+        </label>
+        <label class="field">
+          <span class="field-label">Prefijo de Órdenes</span>
+          <input [(ngModel)]="tenantForm.orderPrefix" name="tenantPrefix" placeholder="NORTE-ORD" class="control font-mono" />
+        </label>
+      </div>
+
+      <div class="form-grid-2">
+        <label class="field">
+          <span class="field-label">Giro de Negocio</span>
+          <input [(ngModel)]="tenantForm.businessType" name="tenantBiz" placeholder="Ej: Muebles y decoración" class="control" />
+        </label>
+        <label class="field">
+          <span class="field-label">Teléfono de Contacto</span>
+          <input [(ngModel)]="tenantForm.phoneContact" name="tenantPhone" placeholder="+504 9999-0000" class="control" />
+        </label>
+      </div>
+
+      <label class="field">
+        <span class="field-label">Personalidad del Bot (System Persona)</span>
+        <textarea [(ngModel)]="tenantForm.botPersona" name="tenantPersona" rows="2" class="control text-xs" placeholder="Describe el tono y rol del asistente comercial..."></textarea>
+      </label>
+
+      <label class="field">
+        <span class="field-label">Políticas y Alcance del Negocio (Scope Policy)</span>
+        <textarea [(ngModel)]="tenantForm.scopePolicy" name="tenantScope" rows="3" class="control text-xs" placeholder="Reglas de envíos, pagos, garantías, horarios..."></textarea>
+      </label>
+
+      <div class="onboarding-admin-box" *ngIf="!isEditingTenant">
+        <p class="onboarding-title">👤 Usuario Administrador Inicial (Opcional)</p>
+        <p class="onboarding-sub">Crea automáticamente la cuenta ROLE_TENANT_ADMIN para este cliente en el mismo paso.</p>
+        <div class="form-grid-3">
+          <label class="field">
+            <span class="field-label">Username</span>
+            <input [(ngModel)]="tenantForm.initialAdminUsername" name="initAdminUser" placeholder="ej: norte-admin" class="control" />
+          </label>
+          <label class="field">
+            <span class="field-label">Nombre Completo</span>
+            <input [(ngModel)]="tenantForm.initialAdminFullName" name="initAdminName" placeholder="Admin Norte" class="control" />
+          </label>
+          <label class="field">
+            <span class="field-label">Contraseña (mín. 8)</span>
+            <input [(ngModel)]="tenantForm.initialAdminPassword" name="initAdminPass" type="password" placeholder="••••••••" class="control" />
+          </label>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button (click)="closeTenantModal()" type="button" class="btn-cancel">Cancelar</button>
+        <button type="submit" class="btn-primary">💾 Guardar Comercio</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ==================== MODAL: WHATSAPP CLOUD API POR TENANT ==================== -->
+<div class="modal-backdrop" *ngIf="isWhatsAppModalOpen">
+  <div class="modal-card">
+    <div class="modal-header">
+      <div>
+        <h3 class="modal-title">📲 Canal WhatsApp Meta — {{ waModalTenantName }}</h3>
+        <p class="modal-sub">Tenant ID: <span class="font-mono">{{ waModalTenantId }}</span></p>
+      </div>
+      <button (click)="closeWhatsAppModal()" class="btn-close">✕</button>
+    </div>
+
+    <form (ngSubmit)="saveWhatsAppConfig()" class="modal-form">
+      <div class="form-error-banner" *ngIf="waFormError">⚠️ {{ waFormError }}</div>
+
+      <div class="wa-status-pill" *ngIf="waCurrentView?.configured">
+        ✅ Token actual guardado: <span class="font-mono">{{ waCurrentView?.accessTokenMasked }}</span> (deja vacío el campo para conservarlo).
+      </div>
+
+      <label class="field">
+        <span class="field-label">Phone Number ID <span class="required">*</span></span>
+        <input [(ngModel)]="waForm.phoneNumberId" name="waPhoneId" required placeholder="Ej: 109482716253412" class="control font-mono" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">WABA ID (WhatsApp Business Account)</span>
+        <input [(ngModel)]="waForm.wabaId" name="waWabaId" placeholder="Ej: 104829173645123" class="control font-mono" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Verify Token del Webhook <span class="required">*</span></span>
+        <input [(ngModel)]="waForm.verifyToken" name="waVerify" required placeholder="Token secreto de verificación Meta" class="control font-mono" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Access Token Permanente (System User)</span>
+        <input [(ngModel)]="waForm.accessToken" name="waToken" type="password" placeholder="EAAG... (obligatorio en alta nueva)" class="control font-mono" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">App Secret (Opcional — firma HMAC)</span>
+        <input [(ngModel)]="waForm.appSecret" name="waSecret" type="password" placeholder="Opcional" class="control font-mono" />
+      </label>
+
+      <div class="modal-actions">
+        <button (click)="closeWhatsAppModal()" type="button" class="btn-cancel">Cancelar</button>
+        <button type="submit" class="btn-primary">💾 Guardar Canal WhatsApp</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ==================== MODAL: CREAR / EDITAR USUARIO ==================== -->
+<div class="modal-backdrop" *ngIf="isUserModalOpen">
+  <div class="modal-card">
+    <div class="modal-header">
+      <div>
+        <h3 class="modal-title">{{ isEditingUser ? '✏️ Editar Usuario' : '👤 Crear Nuevo Usuario' }}</h3>
+        <p class="modal-sub">Las contraseñas se almacenan encriptadas con BCrypt en PostgreSQL (app_users).</p>
+      </div>
+      <button (click)="closeUserModal()" class="btn-close">✕</button>
+    </div>
+
+    <form (ngSubmit)="saveUser()" class="modal-form">
+      <div class="form-error-banner" *ngIf="userFormError">⚠️ {{ userFormError }}</div>
+
+      <label class="field">
+        <span class="field-label">Username <span class="required">*</span></span>
+        <input [(ngModel)]="userForm.username" name="uUsername" required [disabled]="isEditingUser" placeholder="ej: cliente-admin" class="control font-mono" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Nombre Completo <span class="required">*</span></span>
+        <input [(ngModel)]="userForm.fullName" name="uFullName" required placeholder="Ej: María López" class="control" />
+      </label>
+
+      <label class="field" *ngIf="!isEditingUser">
+        <span class="field-label">Contraseña (mínimo 8 caracteres) <span class="required">*</span></span>
+        <input [(ngModel)]="userForm.password" name="uPassword" type="password" required minlength="8" placeholder="••••••••" class="control" />
+      </label>
+
+      <div class="form-grid-2">
+        <label class="field">
+          <span class="field-label">Rol <span class="required">*</span></span>
+          <select [(ngModel)]="userForm.role" name="uRole" class="control">
+            <option value="ROLE_TENANT_ADMIN">🏢 Tenant Admin (1 Comercio)</option>
+            <option value="ROLE_SUPER_ADMIN">👑 Super Admin (Acceso Global)</option>
+          </select>
+        </label>
+
+        <label class="field" *ngIf="userForm.role === 'ROLE_TENANT_ADMIN'">
+          <span class="field-label">Comercio Asignado <span class="required">*</span></span>
+          <select [(ngModel)]="userForm.tenantId" name="uTenant" class="control">
+            <option *ngFor="let t of superTenants" [value]="t.id">{{ t.name }} ({{ t.id }})</option>
+          </select>
+        </label>
+      </div>
+
+      <label class="checkbox-field">
+        <input type="checkbox" [(ngModel)]="userForm.active" name="uActive" />
+        <span>Cuenta activa (puede iniciar sesión)</span>
+      </label>
+
+      <div class="modal-actions">
+        <button (click)="closeUserModal()" type="button" class="btn-cancel">Cancelar</button>
+        <button type="submit" class="btn-primary">💾 Guardar Usuario</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ==================== MODAL: RESTABLECER CONTRASEÑA (SUPER ADMIN) ==================== -->
+<div class="modal-backdrop" *ngIf="isResetPwdModalOpen && resetPwdUser">
+  <div class="modal-card">
+    <div class="modal-header">
+      <div>
+        <h3 class="modal-title">🔑 Restablecer Contraseña</h3>
+        <p class="modal-sub">Usuario: <span class="font-mono font-semibold">{{ resetPwdUser.username }}</span> ({{ resetPwdUser.fullName }})</p>
+      </div>
+      <button (click)="closeResetPwdModal()" class="btn-close">✕</button>
+    </div>
+
+    <form (ngSubmit)="submitResetPwd()" class="modal-form">
+      <div class="form-error-banner" *ngIf="resetPwdError">⚠️ {{ resetPwdError }}</div>
+
+      <label class="field">
+        <span class="field-label">Nueva Contraseña (mínimo 8 caracteres) <span class="required">*</span></span>
+        <input [(ngModel)]="resetPwdValue" name="resetPwd" type="password" required minlength="8" placeholder="••••••••" class="control" />
+      </label>
+
+      <div class="modal-actions">
+        <button (click)="closeResetPwdModal()" type="button" class="btn-cancel">Cancelar</button>
+        <button type="submit" class="btn-primary">💾 Actualizar Contraseña</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ==================== MODAL: CAMBIAR MI CONTRASEÑA ==================== -->
+<div class="modal-backdrop" *ngIf="isChangeMyPwdModalOpen">
+  <div class="modal-card">
+    <div class="modal-header">
+      <div>
+        <h3 class="modal-title">🔐 Cambiar Mi Contraseña</h3>
+        <p class="modal-sub">Actualiza tu contraseña de acceso en PostgreSQL.</p>
+      </div>
+      <button (click)="closeChangeMyPwdModal()" class="btn-close">✕</button>
+    </div>
+
+    <form (ngSubmit)="submitChangeMyPwd()" class="modal-form">
+      <div class="form-error-banner" *ngIf="myPwdError">⚠️ {{ myPwdError }}</div>
+
+      <label class="field">
+        <span class="field-label">Contraseña Actual <span class="required">*</span></span>
+        <input [(ngModel)]="myCurrentPwd" name="myCurr" type="password" required placeholder="••••••••" class="control" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Nueva Contraseña (mínimo 8 caracteres) <span class="required">*</span></span>
+        <input [(ngModel)]="myNewPwd" name="myNew" type="password" required minlength="8" placeholder="••••••••" class="control" />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Confirmar Nueva Contraseña <span class="required">*</span></span>
+        <input [(ngModel)]="myConfirmPwd" name="myConf" type="password" required minlength="8" placeholder="••••••••" class="control" />
+      </label>
+
+      <div class="modal-actions">
+        <button (click)="closeChangeMyPwdModal()" type="button" class="btn-cancel">Cancelar</button>
+        <button type="submit" class="btn-primary">💾 Cambiar Contraseña</button>
+      </div>
+    </form>
   </div>
 </div>

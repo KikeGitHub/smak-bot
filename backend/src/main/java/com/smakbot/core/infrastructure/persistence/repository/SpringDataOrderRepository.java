@@ -15,7 +15,14 @@ public interface SpringDataOrderRepository extends JpaRepository<OrderEntity, UU
     List<OrderEntity> findByTenantIdOrderByCreatedAtDesc(String tenantId);
     Optional<OrderEntity> findByTenantIdAndId(String tenantId, UUID id);
     long countByTenantId(String tenantId);
+    long countByTenantIdAndStatusIgnoreCase(String tenantId, String status);
     boolean existsByOrderNumber(String orderNumber);
+
+    @Query("SELECT COALESCE(SUM(o.total), 0) FROM OrderEntity o WHERE o.tenantId = :tenantId AND UPPER(COALESCE(o.status, '')) <> 'CANCELADO'")
+    java.math.BigDecimal sumConfirmedRevenueByTenantId(@Param("tenantId") String tenantId);
+
+    @Query("SELECT MAX(o.createdAt) FROM OrderEntity o WHERE o.tenantId = :tenantId")
+    java.time.OffsetDateTime findLastOrderAtByTenantId(@Param("tenantId") String tenantId);
 
     @Query("SELECT o FROM OrderEntity o WHERE o.tenantId = :tenantId AND (UPPER(o.orderNumber) = UPPER(:code) OR UPPER(o.trackingNumber) = UPPER(:code))")
     Optional<OrderEntity> findByTenantIdAndNumberOrTracking(@Param("tenantId") String tenantId, @Param("code") String code);

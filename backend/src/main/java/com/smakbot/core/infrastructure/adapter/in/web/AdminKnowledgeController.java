@@ -1,5 +1,6 @@
 package com.smakbot.core.infrastructure.adapter.in.web;
 
+import com.smakbot.core.infrastructure.config.security.TenantSecurityContext;
 import com.smakbot.core.infrastructure.persistence.entity.BotRuleEntity;
 import com.smakbot.core.infrastructure.persistence.entity.CampaignEntity;
 import com.smakbot.core.infrastructure.persistence.entity.SynonymEntity;
@@ -52,15 +53,20 @@ public class AdminKnowledgeController {
     // TENANT LIST & SCOPE (/api/v1/admin/tenants & /tenant-config)
     // ==========================================
     @GetMapping("/tenants")
-    @Operation(summary = "Listar comercios/tenants activos desde BD")
+    @Operation(summary = "Listar comercios/tenants autorizados para el usuario autenticado")
     public ResponseEntity<List<Map<String, Object>>> listTenants() {
+        boolean isSuperAdmin = TenantSecurityContext.isSuperAdmin();
+        String userTenant = isSuperAdmin ? null : TenantSecurityContext.resolveAuthorizedTenantId(null);
+
         List<Map<String, Object>> result = tenantRepository.findAll().stream()
-                .filter(TenantEntity::isActive)
+                .filter(t -> isSuperAdmin ? t.isActive() : t.getId().equalsIgnoreCase(userTenant))
                 .map(t -> {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("id", t.getId());
                     row.put("name", t.getName());
                     row.put("category", t.getBusinessType() != null && !t.getBusinessType().isBlank() ? t.getBusinessType() : "Comercio");
+                    row.put("initials", (t.getName() != null && !t.getName().isBlank()) ? t.getName().substring(0, 1).toUpperCase() : "T");
+                    row.put("active", t.isActive());
                     return row;
                 })
                 .toList();
@@ -70,9 +76,9 @@ public class AdminKnowledgeController {
     @GetMapping("/tenant-config")
     @Operation(summary = "Obtener configuración de giro de negocio y scope del tenant")
     public ResponseEntity<TenantEntity> getTenantConfig(
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId) {
-        return tenantRepository.findById(tenantId)
-                .or(() -> tenantRepository.findById("smak"))
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId) {
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+        return tenantRepository.findById(authorizedTenant)
                 .map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
@@ -80,11 +86,12 @@ public class AdminKnowledgeController {
     @PutMapping("/tenant-config")
     @Operation(summary = "Actualizar giro de negocio, persona del bot y políticas de alcance (scope) del tenant")
     public ResponseEntity<TenantEntity> updateTenantConfig(
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId,
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId,
             @RequestBody TenantEntity payload) {
-        TenantEntity entity = tenantRepository.findById(tenantId).orElseGet(() -> {
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+        TenantEntity entity = tenantRepository.findById(authorizedTenant).orElseGet(() -> {
             TenantEntity t = new TenantEntity();
-            t.setId(tenantId);
+            t.setId(authorizedTenant);
             return t;
         });
         if (payload.getName() != null) entity.setName(payload.getName());
@@ -104,23 +111,25 @@ public class AdminKnowledgeController {
     @GetMapping("/rules")
     @Operation(summary = "Listar reglas conversacionales del tenant")
     public ResponseEntity<List<BotRuleEntity>> listRules(
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId) {
-        List<BotRuleEntity> rules = ruleRepository.findByTenantIdOrderByCreatedAtAsc(tenantId);
-        if (rules.isEmpty() && !"smak".equalsIgnoreCase(tenantId)) {
-            rules = ruleRepository.findByTenantIdOrderByCreatedAtAsc("smak");
-        }
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId) {
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+        List<BotRuleEntity> rules = ruleRepository.findByTenantIdOrderByCreatedAtAsc(authorizedTenant);
         return ResponseEntity.ok(rules);
     }
 
     @PostMapping("/rules")
     @Operation(summary = "Crear o actualizar regla conversacional")
     public ResponseEntity<BotRuleEntity> saveRule(
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId,
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId,
             @RequestBody BotRuleEntity payload) {
-        if (payload.getId() == null || payload.getId().isBlank()) {
-            payload.setId("rule-" + UUID.randomUUID().toString().substring(0, 8));
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+        if (payload.getId() != null && !payload.getId().isBlank()) {
+            ruleRepository.findById(payload.getId())
+                    .ifPresent(existing -> TenantSecurityContext.assertResourceBelongsToTenant(existing.getTenantId(), authorizedTenant));
+        } else {
+            payload.setId(authorizedTenant + "-rule-" + UUID.randomUUID().toString().substring(0, 8));
         }
-        payload.setTenantId(tenantId);
+        payload.setTenantId(authorizedTenant);
         if (payload.getEnabled() == null) {
             payload.setEnabled(true);
         }
@@ -135,8 +144,10 @@ public class AdminKnowledgeController {
     @Operation(summary = "Alternar estado activo/inactivo de una regla")
     public ResponseEntity<Void> toggleRule(
             @PathVariable("id") String id,
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId) {
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId) {
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
         ruleRepository.findById(id).ifPresent(rule -> {
+            TenantSecurityContext.assertResourceBelongsToTenant(rule.getTenantId(), authorizedTenant);
             rule.setEnabled(!Boolean.TRUE.equals(rule.getEnabled()));
             ruleRepository.save(rule);
         });
@@ -147,10 +158,12 @@ public class AdminKnowledgeController {
     @Operation(summary = "Eliminar regla conversacional")
     public ResponseEntity<Void> deleteRule(
             @PathVariable("id") String id,
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId) {
-        if (ruleRepository.existsById(id)) {
-            ruleRepository.deleteById(id);
-        }
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId) {
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+        ruleRepository.findById(id).ifPresent(rule -> {
+            TenantSecurityContext.assertResourceBelongsToTenant(rule.getTenantId(), authorizedTenant);
+            ruleRepository.delete(rule);
+        });
         return ResponseEntity.noContent().build();
     }
 
@@ -160,11 +173,9 @@ public class AdminKnowledgeController {
     @GetMapping("/synonyms")
     @Operation(summary = "Obtener diccionario de sinónimos del tenant")
     public ResponseEntity<Map<String, List<String>>> getSynonyms(
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId) {
-        List<SynonymEntity> list = synonymRepository.findByTenantIdOrderByConceptAsc(tenantId);
-        if (list.isEmpty() && !"smak".equalsIgnoreCase(tenantId)) {
-            list = synonymRepository.findByTenantIdOrderByConceptAsc("smak");
-        }
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId) {
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+        List<SynonymEntity> list = synonymRepository.findByTenantIdOrderByConceptAsc(authorizedTenant);
         Map<String, List<String>> map = new LinkedHashMap<>();
         for (SynonymEntity item : list) {
             map.put(item.getConcept(), item.getWords() != null ? item.getWords() : List.of());
@@ -185,17 +196,18 @@ public class AdminKnowledgeController {
     @PostMapping("/synonyms")
     @Operation(summary = "Guardar o actualizar grupo de sinónimos")
     public ResponseEntity<Void> saveSynonymGroup(
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId,
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId,
             @RequestBody SynonymGroupRequest req) {
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
         if (req.getConcept() == null || req.getConcept().isBlank()) {
             return ResponseEntity.badRequest().build();
         }
         String cleanConcept = req.getConcept().trim().toLowerCase();
         SynonymEntity entity = synonymRepository
-                .findByTenantIdAndConceptIgnoreCase(tenantId, cleanConcept)
+                .findByTenantIdAndConceptIgnoreCase(authorizedTenant, cleanConcept)
                 .orElseGet(() -> {
                     SynonymEntity n = new SynonymEntity();
-                    n.setTenantId(tenantId);
+                    n.setTenantId(authorizedTenant);
                     n.setConcept(cleanConcept);
                     return n;
                 });
@@ -208,8 +220,9 @@ public class AdminKnowledgeController {
     @Operation(summary = "Eliminar grupo de sinónimos")
     public ResponseEntity<Void> deleteSynonymGroup(
             @PathVariable("concept") String concept,
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId) {
-        synonymRepository.deleteByTenantIdAndConceptIgnoreCase(tenantId, concept);
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId) {
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+        synonymRepository.deleteByTenantIdAndConceptIgnoreCase(authorizedTenant, concept);
         return ResponseEntity.noContent().build();
     }
 
@@ -219,23 +232,25 @@ public class AdminKnowledgeController {
     @GetMapping("/campaigns")
     @Operation(summary = "Listar campañas de redes sociales del tenant")
     public ResponseEntity<List<CampaignEntity>> listCampaigns(
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId) {
-        List<CampaignEntity> list = campaignRepository.findByTenantIdOrderByCreatedAtAsc(tenantId);
-        if (list.isEmpty() && !"smak".equalsIgnoreCase(tenantId)) {
-            list = campaignRepository.findByTenantIdOrderByCreatedAtAsc("smak");
-        }
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId) {
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+        List<CampaignEntity> list = campaignRepository.findByTenantIdOrderByCreatedAtAsc(authorizedTenant);
         return ResponseEntity.ok(list);
     }
 
     @PostMapping("/campaigns")
     @Operation(summary = "Crear o actualizar campaña de redes sociales")
     public ResponseEntity<CampaignEntity> saveCampaign(
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId,
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId,
             @RequestBody CampaignEntity payload) {
-        if (payload.getId() == null || payload.getId().isBlank()) {
-            payload.setId("camp-" + UUID.randomUUID().toString().substring(0, 8));
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+        if (payload.getId() != null && !payload.getId().isBlank()) {
+            campaignRepository.findById(payload.getId())
+                    .ifPresent(existing -> TenantSecurityContext.assertResourceBelongsToTenant(existing.getTenantId(), authorizedTenant));
+        } else {
+            payload.setId(authorizedTenant + "-camp-" + UUID.randomUUID().toString().substring(0, 8));
         }
-        payload.setTenantId(tenantId);
+        payload.setTenantId(authorizedTenant);
         CampaignEntity saved = campaignRepository.save(payload);
         return ResponseEntity.ok(saved);
     }
@@ -244,11 +259,12 @@ public class AdminKnowledgeController {
     @Operation(summary = "Eliminar campaña de redes sociales")
     public ResponseEntity<Void> deleteCampaign(
             @PathVariable("id") String id,
-            @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId) {
-        if (campaignRepository.existsById(id)) {
-            campaignRepository.deleteById(id);
-        }
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantId) {
+        String authorizedTenant = TenantSecurityContext.resolveAuthorizedTenantId(tenantId);
+        campaignRepository.findById(id).ifPresent(camp -> {
+            TenantSecurityContext.assertResourceBelongsToTenant(camp.getTenantId(), authorizedTenant);
+            campaignRepository.delete(camp);
+        });
         return ResponseEntity.noContent().build();
     }
 }
-
