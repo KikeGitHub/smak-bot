@@ -40,14 +40,18 @@ Se introduce [TenantSecurityContext.java](file:///c:/Users/kike2/OneDrive/Escrit
 - Se añade `POST /api/v1/auth/change-password` para rotación autogestionada de contraseña y revocación real del JWT en Redis desde el `logout()` del frontend Angular.
 - En el login de un `ROLE_TENANT_ADMIN` y en `SalesEngineService.process(...)`, se verifica `tenant.active == true`; suspender un comercio detiene inmediatamente tanto su panel como su chatbot.
 
-### 2.3. Hardening JWT y Configuración de Seguridad HTTP
+### 2.3. Hardening JWT con Cookie HttpOnly (Zero `localStorage` / `sessionStorage`)
+- `AuthController` emite el JWT dentro de una cookie `HttpOnly; SameSite=Lax` (`SMAKBOT_SESSION`, con flag `Secure` automático sobre HTTPS) y la expira en `/logout` (`Max-Age=0`) junto con su revocación en Redis.
+- `JwtAuthenticationFilter` lee el JWT desde `Authorization: Bearer` (clientes API/Swagger) o desde la cookie `HttpOnly` `SMAKBOT_SESSION` (SPA Angular).
+- El frontend Angular mantiene el perfil autenticado únicamente en RAM (`BehaviorSubject` hidratado vía `GET /api/v1/auth/me`) y **no escribe ningún dato en `localStorage` ni `sessionStorage`**, eliminando `ChatLocalStorageAdapter` del bundle de producción.
+- La migración `V19__superadmin_production_user.sql` elimina la cuenta seed `admin` y establece el Super Admin propietario único con correo electrónico y hash BCrypt en `app_users`.
 - `JwtTokenProvider` lee `smakbot.jwt.secret` (`JWT_SECRET`) y `smakbot.jwt.expiration-ms` (`JWT_EXPIRATION_MS`, default 8 horas), incluye claim `jti` (UUID único) y **falla en arranque** (`IllegalStateException`) si el perfil activo es `prod` y no se provee un secreto de al menos 256 bits (32 bytes).
 - En `SecurityConfig`:
   - `POST /api/v1/images/**` requiere autenticación JWT; solo `GET /api/v1/images/file/**` permanece público.
   - Solo `/actuator/health` es público; el resto de `/actuator/**` requiere `ROLE_SUPER_ADMIN`.
   - `/api/v1/admin/super/**` exige `ROLE_SUPER_ADMIN`.
   - Se activan cabeceras `X-Content-Type-Options: nosniff` y `X-Frame-Options: DENY`.
-  - CORS separa políticas: `*` únicamente para `/api/v1/chat/**` (widget embebible) y `ADMIN_ORIGINS` para el panel administrativo.
+  - CORS separa políticas: `*` únicamente para `/api/v1/chat/**` (widget embebible) y `ADMIN_ORIGINS` con `allowCredentials = true` para el panel administrativo.
 
 ### 2.4. Consola Super Admin SaaS Fullstack (`/api/v1/admin/super/**`)
 - Se crea [SuperAdminController.java](file:///c:/Users/kike2/OneDrive/Escritorio/SWAP/SMAK_chat-bot/smakbot-demo/backend/src/main/java/com/smakbot/core/infrastructure/adapter/in/web/SuperAdminController.java) y su contraparte Angular (`SuperAdminService` + secciones `super-metrics`, `super-tenants`, `super-users` en `AdminDashboardComponent`):

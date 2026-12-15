@@ -86,11 +86,12 @@ Archivo: [SecurityConfig.java](file:///c:/Users/kike2/OneDrive/Escritorio/SWAP/S
 
 ---
 
-## 4. Componentes Frontend (Angular)
+## 4. Componentes Frontend (Angular — Zero `localStorage` / `sessionStorage`)
 
-* **[auth.service.ts](file:///c:/Users/kike2/OneDrive/Escritorio/SWAP/SMAK_chat-bot/smakbot-demo/frontend/src/app/services/auth.service.ts):** Sin credenciales locales ni *mock JWT*; llama a `/api/v1/auth/login`, `/api/v1/auth/change-password` y `/api/v1/auth/logout` (notificando revocación en Redis antes de limpiar `localStorage`).
-* **[jwt.interceptor.ts](file:///c:/Users/kike2/OneDrive/Escritorio/SWAP/SMAK_chat-bot/smakbot-demo/frontend/src/app/interceptors/jwt.interceptor.ts):** Inyecta `Authorization: Bearer <token>` y cierra sesión automáticamente ante respuestas `401 Unauthorized`.
-* **[login.component.ts](file:///c:/Users/kike2/OneDrive/Escritorio/SWAP/SMAK_chat-bot/smakbot-demo/frontend/src/app/components/login/login.component.ts):** Formulario limpio sin credenciales pre-cargadas ni botones de autocompletado.
+* **[auth.service.ts](file:///c:/Users/kike2/OneDrive/Escritorio/SWAP/SMAK_chat-bot/smakbot-demo/frontend/src/app/services/auth.service.ts):** Sin `localStorage`, sin `sessionStorage` y sin *mock JWT*. Envía peticiones con `withCredentials: true` usando la cookie `HttpOnly` (`SMAKBOT_SESSION`) emitida por Spring Boot, e hidrata la sesión en memoria RAM mediante `GET /api/v1/auth/me`.
+* **[jwt.interceptor.ts](file:///c:/Users/kike2/OneDrive/Escritorio/SWAP/SMAK_chat-bot/smakbot-demo/frontend/src/app/interceptors/jwt.interceptor.ts):** Adjunta `withCredentials: true` a todas las peticiones hacia el backend y redirige a `/login` ante respuestas `401 Unauthorized`.
+* **[auth.guard.ts](file:///c:/Users/kike2/OneDrive/Escritorio/SWAP/SMAK_chat-bot/smakbot-demo/frontend/src/app/guards/auth.guard.ts):** Verifica asíncronamente la sesión mediante `authService.checkSession()` para proteger `/admin` incluso tras recargas de página.
+* **[login.component.ts](file:///c:/Users/kike2/OneDrive/Escritorio/SWAP/SMAK_chat-bot/smakbot-demo/frontend/src/app/components/login/login.component.ts):** Formulario limpio de producción sin credenciales pre-cargadas ni botones de autocompletado.
 
 ---
 

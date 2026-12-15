@@ -2618,9 +2618,37 @@ input:checked + .slider:before {
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1rem;
   margin-top: 1rem;
+}
+
+@media (max-width: 1100px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Producción: prevenir cortes o colisiones de texto/badges/URLs */
+.nav-badge,
+.status-toggle-badge,
+.badge,
+.btn-secondary.btn-sm {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.td-address,
+.delivery-address-label {
+  max-width: 260px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .kpi-card {

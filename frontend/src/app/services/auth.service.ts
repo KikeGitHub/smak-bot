@@ -73,18 +73,20 @@ export class AuthService {
     if (this.currentUserSubject.value) {
       return of(true);
     }
-    return this.http.get<AuthUser>(`${this.baseUrl}/api/v1/auth/me`, { withCredentials: true }).pipe(
+    return this.http.get<AuthUser & { authenticated?: boolean }>(`${this.baseUrl}/api/v1/auth/me`, { withCredentials: true }).pipe(
       tap((user) => {
-        if (user && user.username) {
+        if (user && user.authenticated !== false && user.username) {
           this.currentUserSubject.next({
             username: user.username,
             fullName: user.fullName || user.username,
             role: user.role,
             tenantId: user.tenantId || 'smak'
           });
+        } else {
+          this.currentUserSubject.next(null);
         }
       }),
-      map((user) => !!user && !!user.username),
+      map((user) => !!user && user.authenticated !== false && !!user.username),
       catchError(() => {
         this.currentUserSubject.next(null);
         return of(false);

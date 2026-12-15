@@ -58,7 +58,8 @@ Confinado estrictamente a su `tenant_id` firmado en el JWT mediante `TenantSecur
 
 ## 🛡️ Seguridad JWT y Buenas Prácticas Implementadas
 
-* **Autenticación 100% en PostgreSQL (`app_users` + BCrypt):** Sin credenciales hardcodeadas ni backdoors en backend o frontend.
+* **Autenticación 100% en PostgreSQL (`app_users` + BCrypt):** Sin credenciales hardcodeadas ni backdoors en backend o frontend; migración `V19` establece la cuenta Super Admin única del propietario.
+* **Sesión por Cookie `HttpOnly` JWT (Zero `localStorage` / `sessionStorage`):** El navegador recibe la cookie `SMAKBOT_SESSION` (`HttpOnly; SameSite=Lax`, `Secure` en HTTPS) inaccesible desde JavaScript; el SPA Angular mantiene cero claves en `localStorage` y `sessionStorage`.
 * **Aislamiento Multi-Tenant Anti-IDOR (`TenantSecurityContext`):** Cada petición administrativa valida pertenencia de recurso y confina al `ROLE_TENANT_ADMIN` a su `tenantId` del token.
 * **JWT Hardening (`JwtTokenProvider`):** Firma HS256 con claim `jti` único y secreto externalizado vía `JWT_SECRET` (obligatorio >= 32 bytes en perfil `prod`, con *fail-fast* en arranque).
 * **Revocación de Sesiones en Redis (`JwtBlacklistService`):** `POST /api/v1/auth/logout` invalida inmediatamente el JWT hasta su expiración.

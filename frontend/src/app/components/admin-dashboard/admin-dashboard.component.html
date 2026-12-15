@@ -1133,10 +1133,10 @@
         <div class="panel-header">
           <div>
             <div class="title-row">
-              <h2 class="panel-title">👥 Gestión de Usuarios y Roles (PostgreSQL)</h2>
+              <h2 class="panel-title">👥 Gestión de Usuarios y Roles</h2>
               <span class="count-pill pill-emerald">{{ superUsers.length }} usuarios</span>
             </div>
-            <p class="panel-desc">Crea cuentas para cada Tenant Admin o nuevos Super Administradores, restablece contraseñas con BCrypt y revoca accesos.</p>
+            <p class="panel-desc">Crea cuentas para administradores de comercio o nuevos Super Administradores, restablece contraseñas y gestiona accesos.</p>
           </div>
           <button (click)="openNewUserModal()" type="button" class="btn-primary">
             <span>＋</span>
@@ -1212,7 +1212,7 @@
     </div>
 
     <footer class="content-footer">
-      <p>SMAKBOT · Arquitectura Multitenant Fullstack Integrada</p>
+      <p>SMAKBOT · Plataforma SaaS de Comercio Conversacional</p>
     </footer>
   </main>
 </div>
@@ -1820,7 +1820,7 @@
     <div class="modal-header">
       <div>
         <h3 class="modal-title">{{ isEditingUser ? '✏️ Editar Usuario' : '👤 Crear Nuevo Usuario' }}</h3>
-        <p class="modal-sub">Las contraseñas se almacenan encriptadas con BCrypt en PostgreSQL (app_users).</p>
+        <p class="modal-sub">Las contraseñas se almacenan encriptadas de forma segura con BCrypt.</p>
       </div>
       <button (click)="closeUserModal()" class="btn-close">✕</button>
     </div>
@@ -1906,7 +1906,7 @@
     <div class="modal-header">
       <div>
         <h3 class="modal-title">🔐 Cambiar Mi Contraseña</h3>
-        <p class="modal-sub">Actualiza tu contraseña de acceso en PostgreSQL.</p>
+        <p class="modal-sub">Actualiza tu contraseña de acceso de forma segura.</p>
       </div>
       <button (click)="closeChangeMyPwdModal()" class="btn-close">✕</button>
     </div>

@@ -144,14 +144,15 @@ public class AuthController {
     }
 
     @GetMapping("/me")
-    @Operation(summary = "Obtener información del usuario autenticado", description = "Retorna el perfil y tenant del token JWT activo")
+    @Operation(summary = "Obtener información del usuario autenticado", description = "Retorna el estado de sesión y perfil del JWT activo (vía Cookie HttpOnly o Bearer)")
     public ResponseEntity<?> getCurrentUser() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof JwtAuthenticationFilter.AuthenticatedUser principal)) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Sesión no autenticada"));
+            return ResponseEntity.ok(Map.of("authenticated", false));
         }
 
         return ResponseEntity.ok(Map.of(
+                "authenticated", true,
                 "username", principal.username(),
                 "role", principal.role(),
                 "tenantId", principal.tenantId() != null ? principal.tenantId() : "",

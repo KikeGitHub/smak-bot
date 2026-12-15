@@ -50,8 +50,9 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        // Autenticación: login es público; me/logout/change-password requieren JWT válido
+                        // Autenticación: login y sonda de sesión /me son públicos; logout y change-password requieren JWT válido
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/auth/me").permitAll()
                         .requestMatchers("/api/v1/auth/**").authenticated()
                         // Widget público y webhook de WhatsApp Meta
                         .requestMatchers("/api/v1/chat/**").permitAll()
