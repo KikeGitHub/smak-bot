@@ -6,7 +6,7 @@
       <span class="brand-badge">S</span>
       <div>
         <p class="brand-name">SMAKBOT</p>
-        <p class="brand-version">Panel de Negocio v2.0</p>
+        <p class="brand-version">Plataforma SaaS</p>
       </div>
     </a>
 
@@ -56,8 +56,8 @@
       </button>
 
       <button type="button" (click)="setSection('simulador')" [class.active]="activeSection === 'simulador'" class="nav-btn">
-        <span class="nav-label"><span>🧪</span> Probador en Vivo</span>
-        <span class="nav-badge badge-test">Test</span>
+        <span class="nav-label"><span>⚡</span> Validación del Asistente</span>
+        <span class="nav-badge badge-live">En vivo</span>
       </button>
 
       <button type="button" (click)="setSection('pedidos')" [class.active]="activeSection === 'pedidos'" class="nav-btn">
@@ -89,7 +89,7 @@
     <!-- FOOTER ACTIONS -->
     <div class="sidebar-footer">
       <div class="truth-box">
-        🛡️ PostgreSQL Multi-Tenant + JWT + Redis Blacklist
+        🛡️ PostgreSQL Multi-Tenant · Cookie HttpOnly JWT
       </div>
     </div>
   </aside>
@@ -128,7 +128,7 @@
         </button>
 
         <a routerLink="/chat" class="btn-chat-link">
-          <span>Abrir Simulador Chat</span>
+          <span>Abrir Chat Web</span>
           <span>→</span>
         </a>
       </div>
@@ -706,20 +706,20 @@
         </div>
       </section>
 
-      <!-- ==================== SECTION 5: PROBADOR EN VIVO ==================== -->
+      <!-- ==================== SECTION 5: VALIDACIÓN DEL ASISTENTE ==================== -->
       <section id="simulador" class="panel-section tester-section" *ngIf="activeSection === 'simulador'">
         <div class="tester-inner">
           <div class="tester-header">
-            <span>🧪</span>
-            <span class="tester-kicker">Simulador de Preguntas y Detección de SKU</span>
+            <span>⚡</span>
+            <span class="tester-kicker">Diagnóstico de Respuestas y Detección de SKU</span>
           </div>
-          <h2 class="tester-title">Prueba tu configuración en tiempo real</h2>
-          <p class="tester-sub">Ingresa preguntas como "¿Tienen stock para el SKU SKM-955-CA-NE?" o "¿Tienen garantía?" o "hacen envíos gratis" para verificar cómo responde el bot antes de ir al chat.</p>
+          <h2 class="tester-title">Valida la configuración del asistente en tiempo real</h2>
+          <p class="tester-sub">Envía una consulta real para inspeccionar cómo responde el motor comercial con el catálogo, precios y reglas vigentes en base de datos.</p>
 
           <form (ngSubmit)="runSimulator()" class="tester-form">
             <input [(ngModel)]="testerInput" name="testerInput" placeholder="Ej: ¿Tienen stock para el SKU SKM-955-CA-NE? o ¿Cuáles son las formas de pago?" class="tester-input" />
             <button type="submit" class="tester-submit-btn" [disabled]="isTesting">
-              {{ isTesting ? 'Evaluando...' : 'Probar' }}
+              {{ isTesting ? 'Evaluando...' : 'Evaluar' }}
             </button>
           </form>
 
@@ -742,10 +742,7 @@
               <h2 class="panel-title">Pedidos Confirmados desde el Chat</h2>
               <span class="count-pill pill-indigo">{{ orders.length }}</span>
             </div>
-            <p class="panel-desc">Ventas cerradas automáticamente a través del flujo conversacional (Web Showroom y WhatsApp).</p>
-          </div>
-          <div class="orders-top-actions">
-            <button (click)="seedOrders()" type="button" class="btn-secondary">＋ Cargar pedidos de prueba</button>
+            <p class="panel-desc">Ventas confirmadas automáticamente a través del flujo conversacional en Web y WhatsApp.</p>
           </div>
         </div>
 
@@ -1832,8 +1829,8 @@
       <div class="form-error-banner" *ngIf="userFormError">⚠️ {{ userFormError }}</div>
 
       <label class="field">
-        <span class="field-label">Username <span class="required">*</span></span>
-        <input [(ngModel)]="userForm.username" name="uUsername" required [disabled]="isEditingUser" placeholder="ej: cliente-admin" class="control font-mono" />
+        <span class="field-label">Usuario o Correo Electrónico <span class="required">*</span></span>
+        <input [(ngModel)]="userForm.username" name="uUsername" required [disabled]="isEditingUser" placeholder="ej: usuario@empresa.com" class="control font-mono" />
       </label>
 
       <label class="field">

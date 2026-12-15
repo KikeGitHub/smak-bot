@@ -128,14 +128,19 @@ public class AuthController {
                 user.getFullName()
         );
 
-        return ResponseEntity.ok(new AuthResponse(
-                token,
-                user.getUsername(),
-                user.getFullName(),
-                normalizedRole,
-                effectiveTenantId,
-                jwtTokenProvider.getValidityInSeconds()
-        ));
+        long maxAgeSeconds = jwtTokenProvider.getValidityInSeconds();
+        org.springframework.http.ResponseCookie cookie = buildSessionCookie(token, maxAgeSeconds, httpRequest);
+
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.SET_COOKIE, cookie.toString())
+                .body(new AuthResponse(
+                        token,
+                        user.getUsername(),
+                        user.getFullName(),
+                        normalizedRole,
+                        effectiveTenantId,
+                        maxAgeSeconds
+                ));
     }
 
     @GetMapping("/me")
@@ -187,15 +192,50 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    @Operation(summary = "Cerrar sesión e invalidar JWT", description = "Revoca el token JWT activo agregándolo a la blacklist de Redis")
+    @Operation(summary = "Cerrar sesión e invalidar JWT", description = "Revoca el token JWT activo agregándolo a la blacklist de Redis y expira la cookie HttpOnly")
     public ResponseEntity<?> logout(HttpServletRequest request) {
-        String bearerToken = request.getHeader("Authorization");
-        if (bearerToken != null && bearerToken.startsWith("Bearer ")) {
-            String token = bearerToken.substring(7);
+        String token = extractTokenFromRequest(request);
+        if (token != null && !token.isBlank()) {
             jwtBlacklistService.blacklist(token);
         }
         SecurityContextHolder.clearContext();
-        return ResponseEntity.ok(Map.of("message", "Sesión finalizada exitosamente. Token revocado."));
+        org.springframework.http.ResponseCookie clearCookie = buildSessionCookie("", 0, request);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.SET_COOKIE, clearCookie.toString())
+                .body(Map.of("message", "Sesión finalizada exitosamente. Token revocado."));
+    }
+
+    private org.springframework.http.ResponseCookie buildSessionCookie(String token, long maxAgeSeconds, HttpServletRequest request) {
+        boolean isHttps = false;
+        if (request != null) {
+            String proto = request.getHeader("X-Forwarded-Proto");
+            isHttps = request.isSecure() || "https".equalsIgnoreCase(proto);
+        }
+        return org.springframework.http.ResponseCookie.from(JwtAuthenticationFilter.AUTH_COOKIE_NAME, token)
+                .httpOnly(true)
+                .secure(isHttps)
+                .path("/")
+                .maxAge(maxAgeSeconds)
+                .sameSite("Lax")
+                .build();
+    }
+
+    private String extractTokenFromRequest(HttpServletRequest request) {
+        if (request == null) return null;
+        String bearerToken = request.getHeader("Authorization");
+        if (bearerToken != null && bearerToken.startsWith("Bearer ")) {
+            return bearerToken.substring(7);
+        }
+        jakarta.servlet.http.Cookie[] cookies = request.getCookies();
+        if (cookies != null) {
+            for (jakarta.servlet.http.Cookie cookie : cookies) {
+                if (JwtAuthenticationFilter.AUTH_COOKIE_NAME.equals(cookie.getName())
+                        && cookie.getValue() != null && !cookie.getValue().isBlank()) {
+                    return cookie.getValue();
+                }
+            }
+        }
+        return null;
     }
 
     private String extractClientIp(HttpServletRequest request) {

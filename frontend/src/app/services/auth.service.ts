@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { BehaviorSubject, Observable, throwError } from 'rxjs';
-import { catchError, tap } from 'rxjs/operators';
+import { BehaviorSubject, Observable, of, throwError } from 'rxjs';
+import { catchError, map, tap } from 'rxjs/operators';
 import { Router } from '@angular/router';
 import { environment } from '../../environments/environment';
 
@@ -27,16 +27,18 @@ export interface AuthUser {
   tenantId: string;
 }
 
+/**
+ * Servicio de Autenticación de Producción (Zero localStorage / Zero sessionStorage).
+ * El JWT vive exclusivamente en una Cookie HttpOnly emitida por Spring Boot (SMAKBOT_SESSION)
+ * y el perfil autenticado se mantiene únicamente en memoria RAM (BehaviorSubject).
+ */
 @Injectable({
   providedIn: 'root'
 })
 export class AuthService {
 
-  private readonly TOKEN_KEY = 'smakbot_jwt_token';
-  private readonly USER_KEY = 'smakbot_jwt_user';
   private readonly baseUrl: string;
-
-  private currentUserSubject = new BehaviorSubject<AuthUser | null>(this.getStoredUser());
+  private currentUserSubject = new BehaviorSubject<AuthUser | null>(null);
   public currentUser$ = this.currentUserSubject.asObservable();
 
   constructor(
@@ -50,14 +52,8 @@ export class AuthService {
     return this.currentUserSubject.value;
   }
 
-  public getToken(): string | null {
-    if (typeof localStorage === 'undefined') return null;
-    return localStorage.getItem(this.TOKEN_KEY);
-  }
-
   public isAuthenticated(): boolean {
-    const token = this.getToken();
-    return !!token && !this.isTokenExpired(token);
+    return this.currentUserSubject.value !== null;
   }
 
   public isSuperAdmin(): boolean {
@@ -69,10 +65,44 @@ export class AuthService {
     return this.currentUserValue?.tenantId || 'smak';
   }
 
+  /**
+   * Verifica la sesión vigente contra el backend usando la Cookie HttpOnly.
+   * Permite restaurar el usuario en memoria tras recargar la página sin usar localStorage.
+   */
+  checkSession(): Observable<boolean> {
+    if (this.currentUserSubject.value) {
+      return of(true);
+    }
+    return this.http.get<AuthUser>(`${this.baseUrl}/api/v1/auth/me`, { withCredentials: true }).pipe(
+      tap((user) => {
+        if (user && user.username) {
+          this.currentUserSubject.next({
+            username: user.username,
+            fullName: user.fullName || user.username,
+            role: user.role,
+            tenantId: user.tenantId || 'smak'
+          });
+        }
+      }),
+      map((user) => !!user && !!user.username),
+      catchError(() => {
+        this.currentUserSubject.next(null);
+        return of(false);
+      })
+    );
+  }
+
   login(credentials: LoginRequest): Observable<AuthResponse> {
     const url = `${this.baseUrl}/api/v1/auth/login`;
-    return this.http.post<AuthResponse>(url, credentials).pipe(
-      tap((res) => this.handleAuthSuccess(res)),
+    return this.http.post<AuthResponse>(url, credentials, { withCredentials: true }).pipe(
+      tap((res) => {
+        this.currentUserSubject.next({
+          username: res.username,
+          fullName: res.fullName,
+          role: res.role,
+          tenantId: res.tenantId || 'smak'
+        });
+      }),
       catchError((err) => {
         const msg = err?.error?.error || err?.error?.message || 'Credenciales incorrectas o servicio no disponible.';
         return throwError(() => msg);
@@ -82,7 +112,7 @@ export class AuthService {
 
   changePassword(currentPassword: string, newPassword: string): Observable<{ message: string }> {
     const url = `${this.baseUrl}/api/v1/auth/change-password`;
-    return this.http.post<{ message: string }>(url, { currentPassword, newPassword }).pipe(
+    return this.http.post<{ message: string }>(url, { currentPassword, newPassword }, { withCredentials: true }).pipe(
       catchError((err) => {
         const msg = err?.error?.error || err?.error?.message || 'No se pudo cambiar la contraseña.';
         return throwError(() => msg);
@@ -91,64 +121,18 @@ export class AuthService {
   }
 
   logout(notifyBackend: boolean = true): void {
-    const token = this.getToken();
-    if (notifyBackend && token) {
-      this.http.post(`${this.baseUrl}/api/v1/auth/logout`, {}).subscribe({
-        next: () => this.clearSession(),
-        error: () => this.clearSession()
+    if (notifyBackend) {
+      this.http.post(`${this.baseUrl}/api/v1/auth/logout`, {}, { withCredentials: true }).subscribe({
+        next: () => this.clearMemoryAndRedirect(),
+        error: () => this.clearMemoryAndRedirect()
       });
     } else {
-      this.clearSession();
+      this.clearMemoryAndRedirect();
     }
   }
 
-  private clearSession(): void {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem(this.TOKEN_KEY);
-      localStorage.removeItem(this.USER_KEY);
-      localStorage.removeItem('smakbot_admin_logged');
-    }
+  private clearMemoryAndRedirect(): void {
     this.currentUserSubject.next(null);
     this.router.navigate(['/login']);
-  }
-
-  private handleAuthSuccess(res: AuthResponse): void {
-    const user: AuthUser = {
-      username: res.username,
-      fullName: res.fullName,
-      role: res.role,
-      tenantId: res.tenantId || 'smak'
-    };
-
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(this.TOKEN_KEY, res.token);
-      localStorage.setItem(this.USER_KEY, JSON.stringify(user));
-      localStorage.setItem('smakbot_admin_logged', 'true');
-    }
-
-    this.currentUserSubject.next(user);
-  }
-
-  private getStoredUser(): AuthUser | null {
-    if (typeof localStorage === 'undefined') return null;
-    const raw = localStorage.getItem(this.USER_KEY);
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  }
-
-  private isTokenExpired(token: string): boolean {
-    try {
-      const parts = token.split('.');
-      if (parts.length !== 3) return true;
-      const payload = JSON.parse(atob(parts[1]));
-      if (!payload.exp) return false;
-      return payload.exp * 1000 < Date.now();
-    } catch {
-      return true;
-    }
   }
 }

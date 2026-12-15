@@ -5,7 +5,6 @@ import { routes } from './app.routes';
 import { environment } from '../environments/environment';
 import { CHAT_WIDGET_REPOSITORY_PORT } from './ports/chat-widget.repository.port';
 import { ChatHttpAdapter } from './adapters/chat-http.adapter';
-import { ChatLocalStorageAdapter } from './adapters/chat-localstorage.adapter';
 import { jwtInterceptor } from './interceptors/jwt.interceptor';
 
 export const appConfig: ApplicationConfig = {
@@ -15,14 +14,10 @@ export const appConfig: ApplicationConfig = {
     provideRouter(routes),
     provideHttpClient(withFetch(), withInterceptors([jwtInterceptor])),
 
-    // Inyección de Dependencias del Patrón Bridge Dual (SDOP Framework)
+    // Adaptador HTTP productivo directo contra Spring Boot + PostgreSQL (sin localStorage)
     {
       provide: CHAT_WIDGET_REPOSITORY_PORT,
-      useFactory: (http: HttpClient) => {
-        return environment.useMockData
-          ? new ChatLocalStorageAdapter()
-          : new ChatHttpAdapter(http, environment.apiBaseUrl);
-      },
+      useFactory: (http: HttpClient) => new ChatHttpAdapter(http, environment.apiBaseUrl),
       deps: [HttpClient]
     }
   ]

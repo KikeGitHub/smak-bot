@@ -3,11 +3,13 @@ package com.smakbot.core;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
-public class GenerateHashTest {
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class GenerateHashTest {
     @Test
-    void printHashes() {
+    void bcryptEncoderVerifiesStrongHash() {
         BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
-        System.out.println("HASH_ADMIN=" + encoder.encode("123qwe..."));
-        System.out.println("HASH_SMAK_ADMIN=" + encoder.encode("Admin123"));
+        String hash = encoder.encode("SamplePassword!2026");
+        assertTrue(encoder.matches("SamplePassword!2026", hash));
     }
 }

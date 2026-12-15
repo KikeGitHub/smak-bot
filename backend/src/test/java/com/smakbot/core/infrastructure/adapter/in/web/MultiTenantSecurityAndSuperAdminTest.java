@@ -281,4 +281,66 @@ class MultiTenantSecurityAndSuperAdminTest {
         assertEquals(new BigDecimal("25400.00"), res.getBody().totalConfirmedRevenue());
         assertEquals(45L, res.getBody().totalChatSessions());
     }
+
+    @Test
+    @DisplayName("Seguridad Cookie HttpOnly: Login emite cookie HttpOnly SMAKBOT_SESSION y Logout la expira (sin localStorage)")
+    void testHttpOnlySessionCookieOnLoginAndLogout() {
+        UserEntity superUser = new UserEntity(
+                UUID.randomUUID(), "kike2013edj@gmail.com", passwordEncoder.encode("123Qwe..."),
+                "Super Administrador", "ROLE_SUPER_ADMIN", null, true
+        );
+        TenantEntity smak = new TenantEntity();
+        smak.setId("smak");
+        smak.setName("SMAK Muebles");
+        smak.setActive(true);
+
+        when(userRepository.findByUsernameIgnoreCase("kike2013edj@gmail.com")).thenReturn(Optional.of(superUser));
+        when(tenantRepository.findAll()).thenReturn(List.of(smak));
+
+        LoginRequest req = new LoginRequest();
+        req.setUsername("kike2013edj@gmail.com");
+        req.setPassword("123Qwe...");
+
+        ResponseEntity<?> res = authController.login(req, null);
+        assertEquals(HttpStatus.OK, res.getStatusCode());
+        String setCookie = res.getHeaders().getFirst("Set-Cookie");
+        assertNotNull(setCookie);
+        assertTrue(setCookie.contains("SMAKBOT_SESSION="), "Debe emitir cookie SMAKBOT_SESSION");
+        assertTrue(setCookie.contains("HttpOnly"), "La cookie debe llevar flag HttpOnly");
+
+        ResponseEntity<?> logoutRes = authController.logout(null);
+        assertEquals(HttpStatus.OK, logoutRes.getStatusCode());
+        String clearCookie = logoutRes.getHeaders().getFirst("Set-Cookie");
+        assertNotNull(clearCookie);
+        assertTrue(clearCookie.contains("Max-Age=0"), "Logout debe expirar la cookie HttpOnly");
+    }
+
+    @Test
+    @DisplayName("Super Admin: Permite crear otros Super Admins usando correo electrónico con BCrypt")
+    void testSuperAdminCanCreateAnotherSuperAdminWithEmail() {
+        authenticateAs("kike2013edj@gmail.com", "ROLE_SUPER_ADMIN", "smak");
+
+        when(userRepository.existsByUsernameIgnoreCase("socio@empresa.com")).thenReturn(false);
+        when(userRepository.save(any(UserEntity.class))).thenAnswer(inv -> {
+            UserEntity u = inv.getArgument(0);
+            u.setId(UUID.randomUUID());
+            return u;
+        });
+        when(tenantRepository.findAll()).thenReturn(List.of());
+
+        CreateUserRequest req = new CreateUserRequest(
+                "socio@empresa.com", "SuperClave2026!", "Socio Super Admin",
+                "ROLE_SUPER_ADMIN", null, true
+        );
+
+        ResponseEntity<UserSummaryDto> res = superAdminController.createUser(req);
+        assertEquals(HttpStatus.CREATED, res.getStatusCode());
+        assertNotNull(res.getBody());
+        assertEquals("socio@empresa.com", res.getBody().username());
+        assertEquals("ROLE_SUPER_ADMIN", res.getBody().role());
+        verify(userRepository, times(1)).save(argThat(u ->
+                "socio@empresa.com".equals(u.getUsername())
+                        && passwordEncoder.matches("SuperClave2026!", u.getPasswordHash())
+        ));
+    }
 }

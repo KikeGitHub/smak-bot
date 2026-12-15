@@ -25,9 +25,11 @@ export class LoginComponent implements OnInit {
   ) {}
 
   ngOnInit(): void {
-    if (this.authService.isAuthenticated()) {
-      this.router.navigate(['/admin']);
-    }
+    this.authService.checkSession().subscribe((authenticated) => {
+      if (authenticated) {
+        this.router.navigate(['/admin']);
+      }
+    });
   }
 
   togglePasswordVisibility(): void {

@@ -1,16 +1,19 @@
 import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
+import { map } from 'rxjs/operators';
 import { AuthService } from '../services/auth.service';
 
-export const authGuard: CanActivateFn = (route, state) => {
+export const authGuard: CanActivateFn = () => {
   const authService = inject(AuthService);
   const router = inject(Router);
 
-  if (authService.isAuthenticated()) {
-    return true;
-  }
-
-  // Redirigir al login guardando la URL intentada si fuera necesario
-  router.navigate(['/login']);
-  return false;
+  return authService.checkSession().pipe(
+    map((authenticated) => {
+      if (authenticated) {
+        return true;
+      }
+      router.navigate(['/login']);
+      return false;
+    })
+  );
 };

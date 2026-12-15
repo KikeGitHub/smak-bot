@@ -72,10 +72,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         return upper.startsWith("ROLE_") ? upper : "ROLE_" + upper;
     }
 
+    public static final String AUTH_COOKIE_NAME = "SMAKBOT_SESSION";
+
     private String resolveToken(HttpServletRequest request) {
         String bearerToken = request.getHeader("Authorization");
         if (StringUtils.hasText(bearerToken) && bearerToken.startsWith("Bearer ")) {
             return bearerToken.substring(7);
+        }
+        jakarta.servlet.http.Cookie[] cookies = request.getCookies();
+        if (cookies != null) {
+            for (jakarta.servlet.http.Cookie cookie : cookies) {
+                if (AUTH_COOKIE_NAME.equals(cookie.getName()) && StringUtils.hasText(cookie.getValue())) {
+                    return cookie.getValue();
+                }
+            }
         }
         return null;
     }

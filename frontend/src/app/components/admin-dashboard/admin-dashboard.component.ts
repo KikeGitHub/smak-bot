@@ -984,15 +984,6 @@ export class AdminDashboardComponent implements OnInit {
     this.selectedAuditOrder = null;
   }
 
-  seedOrders(): void {
-    this.chatRepo.seedDemoOrders(this.tenantId).subscribe({
-      next: (orders) => {
-        this.orders = orders;
-        this.notify('Pedidos demo de prueba cargados.');
-      }
-    });
-  }
-
   // ==========================================
   // TABLA Y PAGINACIÓN: PEDIDOS (15, 30, 50)
   // ==========================================
@@ -1070,20 +1061,6 @@ export class AdminDashboardComponent implements OnInit {
       pages.push(i);
     }
     return pages;
-  }
-
-  // ==========================================
-  // RESET FACTORY DEMO DATA
-  // ==========================================
-  resetDemo(): void {
-    if (confirm('¿Restablecer todos los datos del comercio a la configuración de fábrica (28 productos, 14 reglas, sinónimos y campañas)?')) {
-      this.chatRepo.resetDemoData(this.tenantId).subscribe({
-        next: () => {
-          this.loadAllData();
-          this.notify('Configuración restablecida a valores de fábrica.');
-        }
-      });
-    }
   }
 
   // ==========================================

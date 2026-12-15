@@ -108,7 +108,7 @@ public class SecurityConfig {
         adminConfig.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         adminConfig.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "X-Tenant-ID", "X-Session-ID", "Accept", "Origin"));
         adminConfig.setExposedHeaders(List.of("Authorization"));
-        adminConfig.setAllowCredentials(false);
+        adminConfig.setAllowCredentials(true);
         source.registerCorsConfiguration("/**", adminConfig);
 
         return source;

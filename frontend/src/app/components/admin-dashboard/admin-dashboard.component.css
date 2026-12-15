@@ -247,7 +247,8 @@
   color: #93c5fd;
 }
 
-.badge-test {
+.badge-test,
+.badge-live {
   background-color: rgba(52, 211, 153, 0.2);
   color: #6ee7b7;
 }

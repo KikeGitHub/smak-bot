@@ -39,7 +39,7 @@ public class SuperAdminController {
 
     private static final Logger log = LoggerFactory.getLogger(SuperAdminController.class);
     private static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9_-]{1,48}$");
-    private static final Pattern USERNAME_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]{3,60}$");
+    private static final Pattern USERNAME_PATTERN = Pattern.compile("^[a-zA-Z0-9._%+@-]{3,80}$");
 
     private final SpringDataTenantRepository tenantRepository;
     private final SpringDataUserRepository userRepository;
