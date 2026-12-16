@@ -45,6 +45,11 @@
         <span class="nav-badge">{{ rules.length }}</span>
       </button>
 
+      <button type="button" (click)="setSection('flujo-compra')" [class.active]="activeSection === 'flujo-compra'" class="nav-btn">
+        <span class="nav-label"><span>🛒</span> Flujo de Compra</span>
+        <span class="nav-badge">{{ checkoutPrompts.length || 6 }}</span>
+      </button>
+
       <button type="button" (click)="setSection('campanas')" [class.active]="activeSection === 'campanas'" class="nav-btn">
         <span class="nav-label"><span>🌐</span> Redes y Campañas</span>
         <span class="nav-badge badge-blue">{{ campaigns.length }}</span>
@@ -455,6 +460,59 @@
         </div>
       </section>
 
+      <!-- ==================== SECTION 2B: FLUJO DE COMPRA EDITABLE ==================== -->
+      <section id="flujo-compra" class="panel-section" *ngIf="activeSection === 'flujo-compra'">
+        <div class="panel-header">
+          <div>
+            <div class="title-row">
+              <h2 class="panel-title">Flujo de Confirmación de Compra</h2>
+              <span class="count-pill">{{ checkoutPrompts.length }} pasos</span>
+            </div>
+            <p class="panel-sub">
+              Edita los mensajes que envía el bot al pedir nombre, cantidad, dirección y teléfono. Los cambios se aplican de inmediato sin perder los datos que el cliente ya proporcionó.
+            </p>
+          </div>
+        </div>
+
+        <div class="rules-grid">
+          <div *ngFor="let p of checkoutPrompts" class="rule-card">
+            <div class="rule-card-header">
+              <div>
+                <h3 class="rule-title">{{ p.label }}</h3>
+                <p class="text-xs text-slate-500 mt-1">{{ p.description }}</p>
+              </div>
+              <span class="badge" [ngClass]="p.customized ? 'badge-blue' : 'badge-inactive'">
+                {{ p.customized ? 'Personalizado' : 'Predeterminado' }}
+              </span>
+            </div>
+
+            <div class="mt-3">
+              <textarea [(ngModel)]="p.promptText" rows="4" class="control text-sm w-full"></textarea>
+            </div>
+
+            <div class="flex flex-wrap gap-1.5 mt-2" *ngIf="p.variables?.length">
+              <span class="text-[11px] text-slate-500 mr-1">Variables disponibles:</span>
+              <code *ngFor="let v of p.variables" class="text-[11px] px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded">{{ v }}</code>
+            </div>
+
+            <div class="flex justify-end gap-2 mt-3 pt-3 border-t border-slate-100">
+              <button type="button"
+                      (click)="resetCheckoutPrompt(p)"
+                      [disabled]="savingPromptKey === p.stepKey || !p.customized"
+                      class="btn-secondary btn-sm">
+                Restaurar
+              </button>
+              <button type="button"
+                      (click)="saveCheckoutPrompt(p)"
+                      [disabled]="savingPromptKey === p.stepKey"
+                      class="btn-primary btn-emerald btn-sm">
+                {{ savingPromptKey === p.stepKey ? 'Guardando...' : '💾 Guardar mensaje' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- ==================== SECTION 3: REDES Y CAMPAÑAS ==================== -->
       <section id="campanas" class="panel-section" *ngIf="activeSection === 'campanas'">
         <div class="panel-header">
@@ -764,8 +822,8 @@
               <label class="toolbar-label">Estado:</label>
               <select [(ngModel)]="orderStatusFilter" (ngModelChange)="onOrderFilterChange()" class="toolbar-select">
                 <option value="all">Todos los pedidos</option>
-                <option value="PENDIENTE">🕒 Pendientes</option>
-                <option value="EN_CAMINO">🚚 En camino</option>
+                <option value="PENDIENTE">🕒 Pendiente de despacho</option>
+                <option value="EN_CAMINO">🚚 Despachado</option>
                 <option value="ENTREGADO">✓ Entregados</option>
                 <option value="CANCELADO">❌ Cancelados</option>
               </select>
@@ -783,7 +841,7 @@
                   <th class="th-customer">Cliente & Teléfono</th>
                   <th class="th-detail">Detalle & Piezas</th>
                   <th class="th-invoice">Facturación</th>
-                  <th class="th-address">Dirección & GPS</th>
+                  <th class="th-address">Dirección de Entrega</th>
                   <th class="th-total">Total</th>
                   <th class="th-actions text-center">Guía & Acciones</th>
                 </tr>
@@ -805,7 +863,7 @@
                     <div class="order-code">{{ o.orderNumber }}</div>
                     <div class="mt-1">
                       <span class="badge" [ngClass]="{'badge-in-stock': o.status === 'ENTREGADO', 'badge-blue': o.status === 'EN_CAMINO', 'badge-amber': o.status === 'PENDIENTE', 'badge-out-stock': o.status === 'CANCELADO'}">
-                        {{ o.status === 'EN_CAMINO' ? '🚚 En camino' : (o.status === 'ENTREGADO' ? '✓ Entregado' : (o.status === 'CANCELADO' ? '❌ Cancelado' : '🕒 Pendiente')) }}
+                        {{ o.status === 'EN_CAMINO' ? '🚚 Despachado' : (o.status === 'ENTREGADO' ? '✓ Entregado' : (o.status === 'CANCELADO' ? '❌ Cancelado' : '🕒 Pendiente de despacho')) }}
                       </span>
                     </div>
                     <div *ngIf="o.cancellationReason" class="text-[11px] text-rose-700 mt-1 leading-tight">
@@ -816,6 +874,12 @@
                   <td class="td-customer">
                     <div class="customer-name-label">{{ o.recipientName || o.customerName }}</div>
                     <div class="customer-phone-label">📞 {{ o.customerPhone }}</div>
+                    <div *ngIf="o.whatsappOnly" class="mt-1">
+                      <span class="badge badge-in-stock text-[10px]">📱 Solo llamadas WhatsApp</span>
+                    </div>
+                    <div *ngIf="o.shippingNotes && (!o.whatsappOnly || o.shippingNotes !== 'Solo recibe llamadas por WhatsApp')" class="text-[11px] text-amber-800 mt-1 leading-tight">
+                      <strong>Obs. guía:</strong> {{ o.shippingNotes }}
+                    </div>
                   </td>
                   <td class="td-detail">
                     <div class="product-qty-badge">{{ o.quantity }} unid.</div>
@@ -832,7 +896,7 @@
                   <td class="td-address">
                     <div class="delivery-address-label">{{ o.deliveryAddress }}</div>
                     <a *ngIf="o.gpsMapUrl || (o.location && o.location.mapUrl)" [href]="o.gpsMapUrl || o.location?.mapUrl" target="_blank" class="gps-link">
-                      📍 Ver GPS en Google Maps
+                      📍 Ver ubicación en Google Maps
                     </a>
                   </td>
                   <td class="td-total font-bold text-emerald-800">
@@ -1711,9 +1775,9 @@
 
       <label class="field">
         <span class="field-label">Estado del Pedido <span class="required">*</span></span>
-        <select [(ngModel)]="newStatus" name="ordStatus" class="control font-semibold">
+        <select [(ngModel)]="newStatus" (ngModelChange)="updateDispatchPreviewMessage()" name="ordStatus" class="control font-semibold">
           <option value="PENDIENTE">🕒 Pendiente de despacho</option>
-          <option value="EN_CAMINO">🚚 En camino (Con guía de rastreo)</option>
+          <option value="EN_CAMINO">🚚 Despachado (Requiere número de guía)</option>
           <option value="ENTREGADO">✓ Entregado con éxito</option>
           <option value="CANCELADO">❌ Cancelado (Requiere motivo)</option>
         </select>
@@ -1721,18 +1785,39 @@
 
       <div class="grid-2" *ngIf="newStatus !== 'CANCELADO'">
         <label class="field">
-          <span class="field-label">Número de Guía / Tracking</span>
-          <input [(ngModel)]="newTrackingNumber" name="trkNumber" class="control font-mono font-bold uppercase text-indigo-700">
+          <span class="field-label">
+            Número de Guía / Tracking
+            <span class="required" *ngIf="newStatus === 'EN_CAMINO'">*</span>
+          </span>
+          <input [(ngModel)]="newTrackingNumber"
+                 (ngModelChange)="updateDispatchPreviewMessage()"
+                 name="trkNumber"
+                 [required]="newStatus === 'EN_CAMINO'"
+                 placeholder="Ej: CAEX-123456"
+                 class="control font-mono font-bold uppercase text-indigo-700">
+          <span class="text-[11px] text-amber-700 mt-1" *ngIf="newStatus === 'EN_CAMINO' && !newTrackingNumber.trim()">
+            Obligatorio para marcar como Despachado.
+          </span>
         </label>
 
         <label class="field">
           <span class="field-label">Empresa de Envíos</span>
-          <select [(ngModel)]="newCarrier" name="trkCarrier" class="control font-semibold">
-            <option value="Cargo Expreso">Cargo Expreso (Nacional)</option>
-            <option value="DHL Honduras">DHL Honduras</option>
-            <option value="Entrega Local SMAK">Entrega Local SMAK</option>
-            <option value="Servientrega">Servientrega / Encomienda</option>
-          </select>
+          <input [value]="'Cargo Expreso'" readonly name="trkCarrier" class="control font-semibold bg-slate-100 text-slate-700 cursor-not-allowed">
+        </label>
+      </div>
+
+      <div *ngIf="newStatus !== 'CANCELADO'" class="space-y-2">
+        <label class="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+          <input type="checkbox" [(ngModel)]="newWhatsappOnly" (ngModelChange)="onWhatsappOnlyToggle()" name="waOnly">
+          <span>📱 El número del cliente solo recibe llamadas por WhatsApp</span>
+        </label>
+        <label class="field">
+          <span class="field-label">Observaciones para la guía de Cargo Expreso</span>
+          <input [(ngModel)]="newShippingNotes"
+                 (ngModelChange)="updateDispatchPreviewMessage()"
+                 name="shipNotes"
+                 placeholder="Ej: Solo recibe llamadas por WhatsApp / Entregar en horario de tarde"
+                 class="control text-xs">
         </label>
       </div>
 
@@ -1750,7 +1835,7 @@
 
       <div class="modal-actions">
         <button (click)="closeDispatchModal()" type="button" class="btn-cancel">Cerrar</button>
-        <button type="submit" class="btn-primary" [ngClass]="newStatus === 'CANCELADO' ? 'btn-danger' : 'btn-emerald'">
+        <button type="submit" [disabled]="isDispatchSaveDisabled" class="btn-primary" [ngClass]="newStatus === 'CANCELADO' ? 'btn-danger' : 'btn-emerald'">
           <span>{{ newStatus === 'CANCELADO' ? '❌ Confirmar Cancelación en BD' : '💾 Guardar Estado y Guía en BD' }}</span>
         </button>
       </div>

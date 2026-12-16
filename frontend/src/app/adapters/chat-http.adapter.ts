@@ -172,14 +172,18 @@ export class ChatHttpAdapter implements ChatWidgetRepositoryPort {
     status: string,
     trackingNumber?: string,
     carrier?: string,
-    cancellationReason?: string
+    cancellationReason?: string,
+    whatsappOnly?: boolean,
+    shippingNotes?: string
   ): Observable<OrderDTO> {
     const headers = this.getHeaders(tenantId);
     const body: Record<string, unknown> = {
       status,
       trackingNumber: status === 'CANCELADO' ? undefined : trackingNumber,
       trackingCarrier: carrier || 'Cargo Expreso',
-      cancellationReason
+      cancellationReason,
+      whatsappOnly,
+      shippingNotes
     };
     return this.http.patch<OrderDTO>(`${this.baseUrl}/api/v1/admin/orders/${orderId}/status`, body, { headers });
   }

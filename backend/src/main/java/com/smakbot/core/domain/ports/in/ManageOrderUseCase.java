@@ -17,4 +17,8 @@ public interface ManageOrderUseCase {
     Order updateStatus(String tenantId, UUID orderId, OrderStatus status, String trackingNumber, String carrier);
 
     Order updateStatus(String tenantId, UUID orderId, OrderStatus status, String trackingNumber, String carrier, String cancellationReason);
+
+    default Order updateStatus(String tenantId, UUID orderId, OrderStatus status, String trackingNumber, String carrier, String cancellationReason, Boolean whatsappOnly, String shippingNotes) {
+        return updateStatus(tenantId, orderId, status, trackingNumber, carrier, cancellationReason);
+    }
 }

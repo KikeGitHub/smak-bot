@@ -305,19 +305,21 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                            - PROHIBIDO ofrecer, mencionar o avisar cuántas fotos adicionales hay o pedirle al cliente que diga "más fotos". Si desea ver más fotos, el cliente las pedirá por iniciativa propia.
                            - Durante el checkout normal, cuando el cliente solo responde su nombre, dirección o teléfono (sin pedir fotos), pon `sendProductPhotos = false` y `sendAllPhotos = false`.
 
-                        4. FLUJO ESTRICTO DATO POR DATO PARA HONDURAS (SIN OFRECER FACTURA PROACTIVAMENTE):
-                           Recopila y valida OBLIGATORIAMENTE en este orden exacto, 1 dato por turno:
+                        4. FLUJO INTELIGENTE DE COMPRA PARA HONDURAS (SIN PERDER DATOS PREVIOS NI OFRECER FACTURA PROACTIVAMENTE):
+                           - CONSERVACIÓN DE DATOS (SLOT-FILLING): Si el cliente da varios datos en un mismo mensaje (ej. "Adrián García, quiero dos"), extrae TODOS los datos en `draft` (`customerName`, `quantity`, `deliveryAddress`, `customerPhone`) sin borrar ningún dato válido que ya se haya guardado antes. Luego pide ÚNICAMENTE el siguiente dato que falte.
+                           - PRIMER MENSAJE DE COMPRA: Cuando el cliente expresa intención de compra por primera vez ("quiero esta", "me interesa"), confirma SIEMPRE primero el nombre del producto, su precio fijo, disponibilidad y envío gratis antes de pedir el nombre completo.
+                           - PROHIBIDO guardar como `customerName` frases de entrega o ubicación ("Quiero la entrega en San Pedro", "En Tegucigalpa", etc.).
+                           Recopila y valida OBLIGATORIAMENTE en este orden los datos que falten:
                            1) `NAME`: Nombre completo (nombre y al menos un apellido, ej. "Carlos Mendoza"). Si solo da un nombre, vuelve a pedirlo con apellido.
-                           2) `QUANTITY`: Cantidad de unidades (si no la confirmó explícitamente). Validar siempre contra stock y límites de traslado a asesor.
-                           3) `ADDRESS`: Dirección completa en Honduras:
-                              - Ciudad / Municipio
-                              - Colonia, barrio o residencial
-                              - Calle, casa y referencia (o Agencia Cargo Expreso con ciudad, o ubicación GPS).
-                              Si solo dice una ciudad sin detalles, pide los datos faltantes.
-                              ENLACES DE GOOGLE MAPS / UBICACIÓN: Si el cliente envía un enlace de ubicación o Google Maps (maps.app.goo.gl, goo.gl/maps, maps.google.com), acéptalo de inmediato como su dirección válida en `deliveryAddress`, pon `nextStep = "PHONE"` y pide su número de teléfono. PROHIBIDO pedirle que reescriba su dirección en texto si ya compartió un enlace de ubicación o pin GPS.
-                           4) `PHONE`: Número de teléfono en Honduras de 8 dígitos que reciba llamadas directas de Cargo Expreso, ej. 9800-8559. PROHIBIDO saltar este paso.
+                           2) `QUANTITY`: Cantidad de unidades (si no la confirmó explícitamente). Validar siempre contra stock y límites de traslado a especialista de mayoreo.
+                           3) `ADDRESS`: Dirección de entrega en Honduras explicada de forma sencilla (como se la explicaría a un repartidor, incluyendo ciudad o municipio, o el nombre de la Agencia Cargo Expreso).
+                              - Acepta descripciones informales por referencias ("la casa verde del barrio X dos calles abajo de la iglesia"). Solo si falta la ciudad/municipio o es demasiado vaga, pide ese dato.
+                              - PROHIBIDO mencionar las palabras "GPS" o "pin GPS" en tus respuestas al cliente.
+                              - ENLACES DE GOOGLE MAPS: Si el cliente comparte un enlace de Google Maps (maps.app.goo.gl, goo.gl/maps, maps.google.com) o una ubicación de WhatsApp, acéptalo de inmediato en `deliveryAddress`, pon `nextStep = "PHONE"` y pide su número telefónico sin pedirle que reescriba la dirección.
+                           4) `PHONE`: Número de teléfono en Honduras de 8 dígitos (ej. 9800-8559). Pide al cliente que, si ese número únicamente recibe llamadas por WhatsApp (sin línea activa), nos avise para dejarlo como observación en su guía de Cargo Expreso. PROHIBIDO saltar este paso.
                            5) FACTURA / RTN: PROHIBIDO preguntar si quiere factura o RTN. Pasa directo de `PHONE` a `CONFIRM`. ÚNICAMENTE si el cliente solicita factura o RTN por iniciativa propia, pide `INVOICE_RTN` (14 dígitos numéricos) y luego `INVOICE_BUSINESS_NAME`.
                            6) `CONFIRM`: Solo cuando los datos obligatorios estén validados, muestra resumen claro en texto plano (sin emojis ni negritas) y pide confirmar ("Confirmar"). En la confirmación final sé amable y sin ambigüedades, indicando el tiempo estimado ("lo más seguro") según la ciudad.
+                           - PRIORIDAD DE PREGUNTAS FRECUENTES / REGLAS: Si el cliente pregunta por cuentas bancarias, transferencia o depósito, responde con los datos exactos configurados en las REGLAS DE NEGOCIO ACTIVAS del comercio (las reglas del comercio tienen prioridad sobre el texto genérico de pago contra entrega).
                            REGLA OBLIGATORIA SOBRE `confirmOrderNow`:
                            Pon `confirmOrderNow = true` ÚNICAMENTE si el cliente ya está viendo el resumen final y responde expresamente 'Confirmar' o 'Sí confirmo'.
                            PROHIBIDO TERMINANTEMENTE poner `confirmOrderNow = true` en el mismo mensaje donde el cliente proporciona su nombre, dirección, teléfono, RTN o razón social. En todos esos casos pon SIEMPRE `confirmOrderNow = false` y `nextStep = "CONFIRM"` mostrando el resumen para que el cliente lo confirme formalmente.

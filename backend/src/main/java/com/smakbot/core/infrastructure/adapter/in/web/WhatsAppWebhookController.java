@@ -164,7 +164,7 @@ public class WhatsAppWebhookController {
                 if ("btn_confirm".equalsIgnoreCase(btnId)) {
                     messageText = "Confirmar";
                 } else if ("btn_modify".equalsIgnoreCase(btnId)) {
-                    messageText = "Modificar dirección";
+                    messageText = "Modificar datos";
                 } else {
                     messageText = btnTitle != null ? btnTitle : btnId;
                 }

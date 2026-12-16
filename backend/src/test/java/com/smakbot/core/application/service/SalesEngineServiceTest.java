@@ -1206,4 +1206,82 @@ class SalesEngineServiceTest {
         assertNotNull(rAddr.orderDraft());
         assertEquals(1, rAddr.orderDraft().quantity, "La cantidad debe permanecer en 1, no en 9");
     }
+
+    @Test
+    @DisplayName("Reunión Adrian: slot-filling ('Adrián García, quiero dos'), rechaza 'Quiero la entrega en San Pedro' como nombre, dirección informal sin GPS, solo WhatsApp y botón Modificar")
+    void testAdrianMeetingFullCheckoutRefinements() {
+        when(productRepo.findActiveByTenant("tenant-hn-muebles")).thenReturn(List.of(wynnChair));
+
+        String cid = "client-adrian-flow-" + UUID.randomUUID();
+
+        // 1. Iniciar compra -> entra a NAME
+        BotReply r1 = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "Quiero comprar la silla Wynn", null
+        ));
+        assertEquals(CheckoutStep.NAME, r1.step());
+
+        // 2. A3: "Quiero la entrega en San Pedro" NUNCA debe guardarse como nombre
+        BotReply rBadName = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "Quiero la entrega en San Pedro", null
+        ));
+        assertEquals(CheckoutStep.NAME, rBadName.step(), "No debe aceptar 'Quiero la entrega en San Pedro' como nombre");
+        assertTrue(rBadName.orderDraft().name == null || rBadName.orderDraft().name.isBlank(),
+                "El campo name debe seguir vacío");
+        assertEquals("San Pedro Sula", rBadName.orderDraft().addressHint,
+                "Debe guardar la ciudad como pista de dirección");
+
+        // 3. A2: Slot-filling "Adrián García, quiero dos" -> guarda nombre Y cantidad=2 y avanza directo a ADDRESS sin mencionar GPS
+        BotReply rMulti = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "Adrián García, quiero dos", null
+        ));
+        assertEquals(CheckoutStep.ADDRESS, rMulti.step(), "Debe avanzar directo a ADDRESS sin volver a preguntar cantidad");
+        assertEquals("Adrián García", rMulti.orderDraft().name);
+        assertEquals(2, rMulti.orderDraft().quantity);
+        assertFalse(rMulti.text().toUpperCase().contains("GPS"), "No debe mencionar GPS: " + rMulti.text());
+
+        // 4. A6: Dirección informal por referencias -> aceptada y avanza a PHONE pidiendo aviso de solo-WhatsApp
+        BotReply rAddr = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "La casa verde del barrio Sanfer dos calles abajo de la iglesia", null
+        ));
+        assertEquals(CheckoutStep.PHONE, rAddr.step());
+        assertTrue(rAddr.orderDraft().address.contains("San Pedro Sula"),
+                "Debe conservar la pista de ciudad San Pedro Sula: " + rAddr.orderDraft().address);
+
+        // 5. A7: Teléfono con aviso "solo llamadas por whatsapp" -> guarda whatsappOnly=true y llega a CONFIRM
+        BotReply rPhone = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "9800-8559 solo llamadas por whatsapp", null
+        ));
+        assertEquals(CheckoutStep.CONFIRM, rPhone.step());
+        assertEquals("9800-8559", rPhone.orderDraft().phone);
+        assertTrue(rPhone.orderDraft().whatsappOnly, "Debe marcar whatsappOnly=true");
+        assertTrue(rPhone.text().toLowerCase().contains("whatsapp"), "El resumen debe mostrar la observación de WhatsApp: " + rPhone.text());
+
+        // 6. A5: Pulsar "Modificar datos" -> pregunta qué dato cambiar sin borrar nada
+        BotReply rModAsk = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "Modificar datos", null
+        ));
+        assertEquals(CheckoutStep.CONFIRM, rModAsk.step());
+        assertTrue(rModAsk.text().toLowerCase().contains("qué dato") || rModAsk.text().toLowerCase().contains("cambiar"));
+
+        // 7. Cambiar cantidad a 3 -> conserva nombre, dirección, teléfono y whatsappOnly
+        BotReply rModQty = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "Cambiar cantidad a 3", null
+        ));
+        assertEquals(CheckoutStep.CONFIRM, rModQty.step());
+        assertEquals(3, rModQty.orderDraft().quantity);
+        assertEquals("Adrián García", rModQty.orderDraft().name);
+        assertEquals("9800-8559", rModQty.orderDraft().phone);
+        assertTrue(rModQty.orderDraft().whatsappOnly);
+
+        // 8. Confirmar pedido -> persiste Order con whatsappOnly=true y shippingNotes
+        BotReply rDone = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "Confirmar", null
+        ));
+        assertEquals(CheckoutStep.IDLE, rDone.step());
+        assertNotNull(rDone.confirmedOrder());
+        assertTrue(rDone.confirmedOrder().whatsappOnly());
+        assertEquals("Solo recibe llamadas por WhatsApp", rDone.confirmedOrder().shippingNotes());
+        assertEquals("Cargo Expreso", rDone.confirmedOrder().trackingCarrier());
+        assertNull(rDone.confirmedOrder().trackingNumber(), "La guía inicial debe quedar vacía");
+    }
 }

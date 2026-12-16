@@ -98,6 +98,12 @@ public class OrderEntity {
     @Column(name = "audit_history", columnDefinition = "jsonb")
     private List<OrderAuditEvent> auditHistory = new ArrayList<>();
 
+    @Column(name = "whatsapp_only", nullable = false)
+    private boolean whatsappOnly = false;
+
+    @Column(name = "shipping_notes", columnDefinition = "TEXT")
+    private String shippingNotes;
+
     @Column(name = "created_at")
     private OffsetDateTime createdAt;
 
@@ -117,6 +123,10 @@ public class OrderEntity {
 
     public UUID getId() { return id; }
     public void setId(UUID id) { this.id = id; }
+    public boolean isWhatsappOnly() { return whatsappOnly; }
+    public void setWhatsappOnly(boolean whatsappOnly) { this.whatsappOnly = whatsappOnly; }
+    public String getShippingNotes() { return shippingNotes; }
+    public void setShippingNotes(String shippingNotes) { this.shippingNotes = shippingNotes; }
     public String getTenantId() { return tenantId; }
     public void setTenantId(String tenantId) { this.tenantId = tenantId; }
     public String getOrderNumber() { return orderNumber; }

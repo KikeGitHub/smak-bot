@@ -68,7 +68,9 @@ public class AdminOrderController {
                 newStatus,
                 request.getTrackingNumber(),
                 request.getTrackingCarrier(),
-                request.getCancellationReason()
+                request.getCancellationReason(),
+                request.getWhatsappOnly(),
+                request.getShippingNotes()
         );
 
         return ResponseEntity.ok(mapToDto(updated));
@@ -102,6 +104,8 @@ public class AdminOrderController {
         dto.setCancellationReason(o.cancellationReason());
         dto.setCancelledBy(o.cancelledBy());
         dto.setCancelledAt(o.cancelledAt() != null ? o.cancelledAt().toInstant() : null);
+        dto.setWhatsappOnly(o.whatsappOnly());
+        dto.setShippingNotes(o.shippingNotes());
         dto.setCreatedAt(o.createdAt() != null ? o.createdAt().toInstant() : null);
 
         String sourceLabel = (o.sourceChannel() != null ? o.sourceChannel() : "WEB")

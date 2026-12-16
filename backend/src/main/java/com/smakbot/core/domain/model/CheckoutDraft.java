@@ -30,6 +30,17 @@ public class CheckoutDraft {
     public String rtn;
     public String businessName;
     public String pendingAlternativeProductSku;
+    /** El teléfono del cliente solo recibe llamadas por WhatsApp (sin línea activa). */
+    public boolean whatsappOnly;
+    /** Ciudad/zona de entrega mencionada antes de dar la dirección completa (ej. "San Pedro Sula"). */
+    public String addressHint;
+    /** Edición en curso desde el resumen: "ASK" mientras el cliente elige qué dato cambiar. */
+    public String pendingEdit;
+
+    /** Observación para la guía de Cargo Expreso derivada de los datos del cliente. */
+    public String shippingNotes() {
+        return whatsappOnly ? "Solo recibe llamadas por WhatsApp" : null;
+    }
 
     public static CheckoutDraft start(Product product, int quantity, String orderNumber) {
         return start(product, quantity, orderNumber, quantity > 1);

@@ -60,12 +60,38 @@ public class OrderService implements ManageOrderUseCase {
             String carrier,
             String cancellationReason
     ) {
+        return updateStatus(tenantId, orderId, status, trackingNumber, carrier, cancellationReason, null, null);
+    }
+
+    @Override
+    @Transactional
+    public Order updateStatus(
+            String tenantId,
+            UUID orderId,
+            OrderStatus status,
+            String trackingNumber,
+            String carrier,
+            String cancellationReason,
+            Boolean whatsappOnly,
+            String shippingNotes
+    ) {
         Order existing = orderRepo.findById(tenantId, orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Pedido no encontrado: " + orderId));
 
         if (status == OrderStatus.CANCELADO && (cancellationReason == null || cancellationReason.trim().length() < 4)) {
             throw new BusinessRuleException("El motivo de cancelación es obligatorio para cancelar un pedido.");
         }
+
+        // B3: Al marcar como Despachado (EN_CAMINO), el número de guía es obligatorio
+        String effectiveTracking = (trackingNumber != null && !trackingNumber.isBlank())
+                ? trackingNumber.trim()
+                : existing.trackingNumber();
+        if (status == OrderStatus.EN_CAMINO && (effectiveTracking == null || effectiveTracking.isBlank())) {
+            throw new BusinessRuleException("El número de guía de Cargo Expreso es obligatorio para marcar un pedido como Despachado.");
+        }
+
+        // B4: Empresa de envío fija en Cargo Expreso si viene vacía
+        String effectiveCarrier = (carrier != null && !carrier.isBlank()) ? carrier.trim() : "Cargo Expreso";
 
         // Si se cancela desde estado PENDIENTE o EN_CAMINO, reponer inventario en BD
         if (status == OrderStatus.CANCELADO
@@ -82,7 +108,9 @@ public class OrderService implements ManageOrderUseCase {
                     });
         }
 
-        Order updated = existing.withStatusUpdate(status, trackingNumber, carrier, cancellationReason, "ADMIN");
+        Order updated = existing.withStatusUpdate(
+                status, trackingNumber, effectiveCarrier, cancellationReason, "ADMIN", whatsappOnly, shippingNotes
+        );
         return orderRepo.save(updated);
     }
 }

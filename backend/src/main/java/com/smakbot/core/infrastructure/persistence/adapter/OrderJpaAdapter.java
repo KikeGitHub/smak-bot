@@ -53,6 +53,8 @@ public class OrderJpaAdapter implements OrderRepositoryPort {
         entity.setCancelledBy(o.cancelledBy());
         entity.setCancelledAt(o.cancelledAt());
         entity.setAuditHistory(o.auditHistory() != null ? new ArrayList<>(o.auditHistory()) : new ArrayList<>());
+        entity.setWhatsappOnly(o.whatsappOnly());
+        entity.setShippingNotes(o.shippingNotes());
 
         OrderEntity saved = repo.save(entity);
         return toDomain(saved);
@@ -114,7 +116,8 @@ public class OrderJpaAdapter implements OrderRepositoryPort {
                 e.getTrackingNumber(), e.getTrackingCarrier(), e.getCreatedAt(),
                 e.getSourceChannel(), e.getSourceSessionId(), e.getClientIp(),
                 e.getCancellationReason(), e.getCancelledBy(), e.getCancelledAt(),
-                e.getAuditHistory() != null ? List.copyOf(e.getAuditHistory()) : List.of()
+                e.getAuditHistory() != null ? List.copyOf(e.getAuditHistory()) : List.of(),
+                e.isWhatsappOnly(), e.getShippingNotes()
         );
     }
 }

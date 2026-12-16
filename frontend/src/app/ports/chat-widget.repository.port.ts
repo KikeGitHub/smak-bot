@@ -66,8 +66,17 @@ export interface ChatWidgetRepositoryPort {
   /** Listar pedidos registrados */
   listAdminOrders(tenantId: string): Observable<OrderDTO[]>;
 
-  /** Actualizar estado, guía CAEX o motivo de cancelación */
-  updateOrderStatus(tenantId: string, orderId: string, status: string, trackingNumber?: string, carrier?: string, cancellationReason?: string): Observable<OrderDTO>;
+  /** Actualizar estado, guía CAEX, motivo de cancelación y observaciones de envío */
+  updateOrderStatus(
+    tenantId: string,
+    orderId: string,
+    status: string,
+    trackingNumber?: string,
+    carrier?: string,
+    cancellationReason?: string,
+    whatsappOnly?: boolean,
+    shippingNotes?: string
+  ): Observable<OrderDTO>;
 
   /** Cargar pedidos demo de prueba */
   seedDemoOrders(tenantId: string): Observable<OrderDTO[]>;

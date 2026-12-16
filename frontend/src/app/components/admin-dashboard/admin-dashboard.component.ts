@@ -1,11 +1,12 @@
-import { Component, Inject, OnInit } from '@angular/core';
+import { Component, Inject, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { environment } from '../../../environments/environment';
 import { CHAT_WIDGET_REPOSITORY_PORT, ChatWidgetRepositoryPort } from '../../ports/chat-widget.repository.port';
 import {
   CampaignDTO,
+  CheckoutPromptDTO,
   OrderDTO,
   ProductDTO,
   RuleDTO,
@@ -31,7 +32,7 @@ import {
   templateUrl: './admin-dashboard.component.html',
   styleUrls: ['./admin-dashboard.component.css']
 })
-export class AdminDashboardComponent implements OnInit {
+export class AdminDashboardComponent implements OnInit, OnDestroy {
 
   // Tenant Activo (SMAK Muebles por defecto para Super Admin; fijado por JWT para Tenant Admin)
   tenantId: string = 'smak';
@@ -44,6 +45,7 @@ export class AdminDashboardComponent implements OnInit {
   activeSection:
     | 'catalogo'
     | 'preguntas'
+    | 'flujo-compra'
     | 'campanas'
     | 'sinonimos'
     | 'simulador'
@@ -51,6 +53,11 @@ export class AdminDashboardComponent implements OnInit {
     | 'super-metrics'
     | 'super-tenants'
     | 'super-users' = 'catalogo';
+
+  // FLUJO DE COMPRA EDITABLE POR TENANT
+  checkoutPrompts: CheckoutPromptDTO[] = [];
+  savingPromptKey: string | null = null;
+  private ordersPollTimer: ReturnType<typeof setInterval> | null = null;
 
   // ==========================================
   // CONSOLA SUPER ADMIN SAAS (Métricas, Tenants, Usuarios)
@@ -196,8 +203,10 @@ export class AdminDashboardComponent implements OnInit {
   selectedOrder: OrderDTO | null = null;
   newTrackingNumber: string = '';
   newCarrier: string = 'Cargo Expreso';
-  newStatus: string = 'EN_CAMINO';
+  newStatus: string = 'PENDIENTE';
   newCancellationReason: string = '';
+  newWhatsappOnly: boolean = false;
+  newShippingNotes: string = '';
   dispatchPreviewMessage: string = '';
 
   // MODAL: Auditoría
@@ -227,6 +236,36 @@ export class AdminDashboardComponent implements OnInit {
     // Si es Super Admin, precargar consola global SaaS
     if (this.authService.isSuperAdmin()) {
       this.loadSuperAdminData();
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.stopOrdersAutoRefresh();
+  }
+
+  private startOrdersAutoRefresh(): void {
+    this.stopOrdersAutoRefresh();
+    this.ordersPollTimer = setInterval(() => {
+      if (this.activeSection !== 'pedidos' || this.isDispatchModalOpen || this.isAuditModalOpen) {
+        return;
+      }
+      const prevCount = this.orders.length;
+      this.chatRepo.listAdminOrders(this.tenantId).subscribe({
+        next: (data) => {
+          const fresh = data || [];
+          if (fresh.length > prevCount && prevCount > 0) {
+            this.notify(`📦 Llegaron ${fresh.length - prevCount} pedido(s) nuevo(s).`);
+          }
+          this.orders = fresh;
+        }
+      });
+    }, 15000);
+  }
+
+  private stopOrdersAutoRefresh(): void {
+    if (this.ordersPollTimer) {
+      clearInterval(this.ordersPollTimer);
+      this.ordersPollTimer = null;
     }
   }
 
@@ -284,6 +323,61 @@ export class AdminDashboardComponent implements OnInit {
     this.chatRepo.listAdminOrders(this.tenantId).subscribe({
       next: (data) => { this.orders = data || []; }
     });
+
+    // Flujo de compra editable
+    this.loadCheckoutPrompts();
+  }
+
+  loadCheckoutPrompts(): void {
+    const headers = new HttpHeaders({ 'X-Tenant-ID': this.tenantId });
+    this.http.get<CheckoutPromptDTO[]>(`${environment.apiBaseUrl}/api/v1/admin/checkout-prompts`, { headers }).subscribe({
+      next: (data) => { this.checkoutPrompts = data || []; },
+      error: () => { this.checkoutPrompts = []; }
+    });
+  }
+
+  saveCheckoutPrompt(p: CheckoutPromptDTO): void {
+    if (!p || !p.stepKey) return;
+    this.savingPromptKey = p.stepKey;
+    const headers = new HttpHeaders({ 'X-Tenant-ID': this.tenantId });
+    this.http.put<CheckoutPromptDTO>(
+      `${environment.apiBaseUrl}/api/v1/admin/checkout-prompts/${p.stepKey}`,
+      { promptText: p.promptText },
+      { headers }
+    ).subscribe({
+      next: (updated) => {
+        const idx = this.checkoutPrompts.findIndex(x => x.stepKey === p.stepKey);
+        if (idx >= 0) this.checkoutPrompts[idx] = updated;
+        this.savingPromptKey = null;
+        this.notify(`Mensaje "${p.label}" guardado en BD.`);
+      },
+      error: (err) => {
+        this.savingPromptKey = null;
+        this.notify(err?.error?.message || 'No se pudo guardar el mensaje del flujo.');
+      }
+    });
+  }
+
+  resetCheckoutPrompt(p: CheckoutPromptDTO): void {
+    if (!p || !p.stepKey) return;
+    this.savingPromptKey = p.stepKey;
+    const headers = new HttpHeaders({ 'X-Tenant-ID': this.tenantId });
+    this.http.post<CheckoutPromptDTO>(
+      `${environment.apiBaseUrl}/api/v1/admin/checkout-prompts/${p.stepKey}/reset`,
+      {},
+      { headers }
+    ).subscribe({
+      next: (restored) => {
+        const idx = this.checkoutPrompts.findIndex(x => x.stepKey === p.stepKey);
+        if (idx >= 0) this.checkoutPrompts[idx] = restored;
+        this.savingPromptKey = null;
+        this.notify(`Mensaje "${p.label}" restaurado al valor predeterminado.`);
+      },
+      error: () => {
+        this.savingPromptKey = null;
+        this.notify('No se pudo restaurar el mensaje.');
+      }
+    });
   }
 
   onTenantChange(newTenantId: string): void {
@@ -300,6 +394,7 @@ export class AdminDashboardComponent implements OnInit {
     section:
       | 'catalogo'
       | 'preguntas'
+      | 'flujo-compra'
       | 'campanas'
       | 'sinonimos'
       | 'simulador'
@@ -312,6 +407,14 @@ export class AdminDashboardComponent implements OnInit {
       return;
     }
     this.activeSection = section;
+    if (section === 'pedidos') {
+      this.startOrdersAutoRefresh();
+    } else {
+      this.stopOrdersAutoRefresh();
+    }
+    if (section === 'flujo-compra') {
+      this.loadCheckoutPrompts();
+    }
     if (section.startsWith('super-')) {
       this.loadSuperAdminData();
     }
@@ -1147,18 +1250,55 @@ export class AdminDashboardComponent implements OnInit {
   // ==========================================
   openDispatchModal(order: OrderDTO): void {
     this.selectedOrder = order;
-    this.newTrackingNumber = order.trackingNumber || `CAEX-HN-${Math.floor(100000 + Math.random() * 900000)}`;
-    this.newCarrier = order.trackingCarrier || 'Cargo Expreso';
-    this.newStatus = order.status && order.status !== 'PENDIENTE' ? order.status : 'EN_CAMINO';
+    // B1: La guía inicia vacía si no ha sido asignada manualmente
+    this.newTrackingNumber = order.trackingNumber || '';
+    // B4: Empresa de envíos fija en Cargo Expreso
+    this.newCarrier = 'Cargo Expreso';
+    // B2: Abrir con el estado actual (Pendiente de despacho por defecto)
+    this.newStatus = order.status || 'PENDIENTE';
     this.newCancellationReason = order.cancellationReason || '';
-    this.dispatchPreviewMessage = `¡Hola ${order.customerName}! 🚚 Tu pedido ${order.orderNumber} ha sido despachado por ${this.newCarrier}.\nNúmero de guía oficial: ${this.newTrackingNumber}.\nPuedes rastrearlo o consultar conmigo en cualquier momento.`;
+    // B5: Observación de solo llamadas por WhatsApp
+    this.newWhatsappOnly = !!order.whatsappOnly;
+    this.newShippingNotes = order.shippingNotes || (order.whatsappOnly ? 'Solo recibe llamadas por WhatsApp' : '');
+    this.updateDispatchPreviewMessage();
     this.isDispatchModalOpen = true;
+  }
+
+  onWhatsappOnlyToggle(): void {
+    if (this.newWhatsappOnly && !this.newShippingNotes.trim()) {
+      this.newShippingNotes = 'Solo recibe llamadas por WhatsApp';
+    } else if (!this.newWhatsappOnly && this.newShippingNotes.trim() === 'Solo recibe llamadas por WhatsApp') {
+      this.newShippingNotes = '';
+    }
+    this.updateDispatchPreviewMessage();
+  }
+
+  updateDispatchPreviewMessage(): void {
+    if (!this.selectedOrder) return;
+    const guideText = this.newTrackingNumber.trim() || '(Pendiente de asignar)';
+    const notesLine = this.newShippingNotes.trim() ? `\nObservación de guía: ${this.newShippingNotes.trim()}` : '';
+    this.dispatchPreviewMessage =
+      `Hola ${this.selectedOrder.customerName}, tu pedido ${this.selectedOrder.orderNumber} será enviado por ${this.newCarrier}.\n` +
+      `Número de guía: ${guideText}.${notesLine}\n` +
+      `Puedes consultar el estado de tu envío con nosotros en cualquier momento.`;
+  }
+
+  get isDispatchSaveDisabled(): boolean {
+    if (this.newStatus === 'CANCELADO') {
+      return !this.newCancellationReason || this.newCancellationReason.trim().length < 4;
+    }
+    if (this.newStatus === 'EN_CAMINO') {
+      return !this.newTrackingNumber || !this.newTrackingNumber.trim();
+    }
+    return false;
   }
 
   closeDispatchModal(): void {
     this.isDispatchModalOpen = false;
     this.selectedOrder = null;
     this.newCancellationReason = '';
+    this.newWhatsappOnly = false;
+    this.newShippingNotes = '';
   }
 
   saveDispatch(): void {
@@ -1169,18 +1309,26 @@ export class AdminDashboardComponent implements OnInit {
       return;
     }
 
+    // B3: Obligar número de guía al marcar como Despachado (EN_CAMINO)
+    if (this.newStatus === 'EN_CAMINO' && (!this.newTrackingNumber || !this.newTrackingNumber.trim())) {
+      this.notify('Debes ingresar el número de guía de Cargo Expreso para marcar el pedido como Despachado.');
+      return;
+    }
+
     this.chatRepo.updateOrderStatus(
       this.tenantId,
       this.selectedOrder.id,
       this.newStatus,
-      this.newStatus === 'CANCELADO' ? undefined : this.newTrackingNumber,
-      this.newCarrier,
-      this.newStatus === 'CANCELADO' ? this.newCancellationReason.trim() : undefined
+      this.newStatus === 'CANCELADO' ? undefined : this.newTrackingNumber.trim(),
+      'Cargo Expreso',
+      this.newStatus === 'CANCELADO' ? this.newCancellationReason.trim() : undefined,
+      this.newWhatsappOnly,
+      this.newShippingNotes.trim()
     ).subscribe({
       next: () => {
         const msg = this.newStatus === 'CANCELADO'
           ? 'Pedido cancelado y motivo guardado en BD.'
-          : 'Guía y estatus del pedido actualizados en BD.';
+          : 'Estado, guía y observaciones del pedido actualizados en BD.';
         this.closeDispatchModal();
         this.loadAllData();
         this.notify(msg);

@@ -72,6 +72,8 @@ export interface OrderDTO {
   cancellationReason?: string;
   cancelledBy?: string;
   cancelledAt?: string;
+  whatsappOnly?: boolean;
+  shippingNotes?: string;
   recipientName?: string;
   location?: LocationPayload;
   audit?: OrderAuditDTO;
@@ -170,4 +172,14 @@ export interface OrderAuditDTO {
   source?: string;
   createdAt?: string;
   history?: OrderAuditEntry[];
+}
+
+export interface CheckoutPromptDTO {
+  stepKey: string;
+  label: string;
+  description: string;
+  promptText: string;
+  defaultText: string;
+  variables: string[];
+  customized: boolean;
 }

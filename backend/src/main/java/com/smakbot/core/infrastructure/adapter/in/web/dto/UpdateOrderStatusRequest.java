@@ -9,6 +9,8 @@ public class UpdateOrderStatusRequest {
     private String trackingNumber;
     private String trackingCarrier;
     private String cancellationReason;
+    private Boolean whatsappOnly;
+    private String shippingNotes;
 
     public UpdateOrderStatusRequest() {}
 
@@ -20,4 +22,8 @@ public class UpdateOrderStatusRequest {
     public void setTrackingCarrier(String trackingCarrier) { this.trackingCarrier = trackingCarrier; }
     public String getCancellationReason() { return cancellationReason; }
     public void setCancellationReason(String cancellationReason) { this.cancellationReason = cancellationReason; }
+    public Boolean getWhatsappOnly() { return whatsappOnly; }
+    public void setWhatsappOnly(Boolean whatsappOnly) { this.whatsappOnly = whatsappOnly; }
+    public String getShippingNotes() { return shippingNotes; }
+    public void setShippingNotes(String shippingNotes) { this.shippingNotes = shippingNotes; }
 }

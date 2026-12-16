@@ -37,6 +37,8 @@ public class AdminOrderDto {
     private String cancellationReason;
     private String cancelledBy;
     private Instant cancelledAt;
+    private Boolean whatsappOnly;
+    private String shippingNotes;
     private AuditDto audit;
     private Instant createdAt;
 
@@ -118,6 +120,10 @@ public class AdminOrderDto {
     public void setSourceSessionId(String sourceSessionId) { this.sourceSessionId = sourceSessionId; }
     public String getClientIp() { return clientIp; }
     public void setClientIp(String clientIp) { this.clientIp = clientIp; }
+    public Boolean getWhatsappOnly() { return whatsappOnly; }
+    public void setWhatsappOnly(Boolean whatsappOnly) { this.whatsappOnly = whatsappOnly; }
+    public String getShippingNotes() { return shippingNotes; }
+    public void setShippingNotes(String shippingNotes) { this.shippingNotes = shippingNotes; }
     public String getCancellationReason() { return cancellationReason; }
     public void setCancellationReason(String cancellationReason) { this.cancellationReason = cancellationReason; }
     public String getCancelledBy() { return cancelledBy; }

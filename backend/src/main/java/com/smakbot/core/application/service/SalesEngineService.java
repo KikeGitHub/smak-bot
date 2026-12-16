@@ -60,6 +60,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
     private final SpringDataBotRuleRepository botRuleRepo;
     private final SpringDataCampaignRepository campaignRepo;
     private final SpringDataSynonymRepository synonymRepo;
+    private final CheckoutPromptService checkoutPromptService;
 
     @Autowired
     public SalesEngineService(
@@ -70,7 +71,8 @@ public class SalesEngineService implements ProcessMessageUseCase {
             AiSalesAssistantPort aiAssistant,
             SpringDataBotRuleRepository botRuleRepo,
             SpringDataCampaignRepository campaignRepo,
-            SpringDataSynonymRepository synonymRepo
+            SpringDataSynonymRepository synonymRepo,
+            CheckoutPromptService checkoutPromptService
     ) {
         this.tenantRepo = tenantRepo;
         this.productRepo = productRepo;
@@ -80,6 +82,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
         this.botRuleRepo = botRuleRepo;
         this.campaignRepo = campaignRepo;
         this.synonymRepo = synonymRepo;
+        this.checkoutPromptService = checkoutPromptService;
     }
 
     /** Constructor alternativo para pruebas unitarias sin repositorios JPA opcionales. */
@@ -90,7 +93,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
             ChatSessionRepositoryPort sessionRepo,
             AiSalesAssistantPort aiAssistant
     ) {
-        this(tenantRepo, productRepo, orderRepo, sessionRepo, aiAssistant, null, null, null);
+        this(tenantRepo, productRepo, orderRepo, sessionRepo, aiAssistant, null, null, null, null);
     }
 
     @Override
@@ -163,6 +166,15 @@ public class SalesEngineService implements ProcessMessageUseCase {
         if (session.isHuman()) {
             session.setStep(CheckoutStep.IDLE);
             session.setFallbackCount(0);
+        }
+
+        // 5b. Manejo determinista del botón "Modificar" / edición de datos desde CONFIRM sin perder el borrador
+        Optional<BotReply> modifyReply = tryHandleOrderModification(tenantId, session, prevStep, catalog, rawText, normText, effectiveLocation);
+        if (modifyReply.isPresent()) {
+            session.addTurn("user", rawText);
+            session.addTurn("assistant", modifyReply.get().text());
+            sessionRepo.save(session);
+            return modifyReply.get();
         }
 
         // 6. Cargar reglas, sinónimos, campañas y órdenes reales DEL CLIENTE desde BD PostgreSQL
@@ -346,14 +358,14 @@ public class SalesEngineService implements ProcessMessageUseCase {
                             session.setStep(requiredStep);
                             nextStep = requiredStep;
                             if (!isQuestion) {
-                                replyText = buildPromptForStep(requiredStep, draft);
+                                replyText = buildPromptForStep(tenantId, requiredStep, draft);
                             } else {
                                 // Limpiar cualquier petición prematura de dirección/teléfono cuando aún falta el nombre
                                 if (requiredStep == CheckoutStep.NAME) {
                                     replyText = replyText.replaceAll("(?im)\\n*[^\\n]*(?:ind[ií]came|comp[aá]rteme|env[ií]ame)[^\\n]*(?:direcci[oó]n|tel[eé]fono)[^\\n]*\\.?$", "").trim();
                                 }
                                 if (!replyText.contains("?") && !replyText.toLowerCase(Locale.ROOT).contains("nombre completo")) {
-                                    replyText = replyText + "\n\n" + buildPromptForStep(requiredStep, draft);
+                                    replyText = replyText + "\n\n" + buildPromptForStep(tenantId, requiredStep, draft);
                                 }
                             }
                         } else {
@@ -361,29 +373,41 @@ public class SalesEngineService implements ProcessMessageUseCase {
                             nextStep = requiredStep;
                         }
 
+                        // A1: En el primer mensaje de intención de compra (IDLE -> NAME), confirmar siempre producto + precio + envío gratis
+                        if (prevStep == CheckoutStep.IDLE && requiredStep == CheckoutStep.NAME && prodForDraft != null && !isQuestion) {
+                            String priceFormatted = Money.lempiras(prodForDraft.salePrice());
+                            String plainPrice = prodForDraft.salePrice().stripTrailingZeros().toPlainString();
+                            boolean hasPrice = replyText.contains(priceFormatted) || replyText.replace(",", "").contains(plainPrice);
+                            if (!hasPrice || replyText.toLowerCase(Locale.ROOT).contains("para registrar tu guía")) {
+                                replyText = "Con gusto, tenemos disponible " + prodForDraft.name() + " a " + priceFormatted
+                                        + " (precio fijo con envío gratis en Honduras y pago contra entrega).\n\n"
+                                        + buildPromptForStep(tenantId, CheckoutStep.NAME, draft);
+                            }
+                        }
+
                         // Si venía de ADDRESS y avanzó a PHONE (ej. con enlace Google Maps o pin GPS)
                         if (prevStep == CheckoutStep.ADDRESS && requiredStep == CheckoutStep.PHONE) {
                             String replyLower = replyText.toLowerCase(Locale.ROOT);
                             if (replyText.isBlank() || replyLower.contains("enlace") || replyLower.contains("dirección completa")
                                     || replyLower.contains("detalles de tu dirección") || !replyLower.contains("teléfono")) {
-                                replyText = "¡Excelente! Dirección registrada: " + draft.address + ".\n\n"
-                                        + buildPromptForStep(CheckoutStep.PHONE, draft);
+                                replyText = "Excelente, dirección registrada: " + draft.address + ".\n\n"
+                                        + buildPromptForStep(tenantId, CheckoutStep.PHONE, draft);
                             }
                         }
 
                         if (HondurasDeliveryPolicy.mentionsWarrantyOrDamage(normText) || HondurasDeliveryPolicy.mentionsAssemblyOrManual(normText)) {
                             if (!replyText.contains("3306-2631")) {
                                 replyText = HondurasDeliveryPolicy.buildWarrantyAndAssemblyReply()
-                                        + "\n\n" + buildPromptForStep(requiredStep, draft);
+                                        + "\n\n" + buildPromptForStep(tenantId, requiredStep, draft);
                             }
                         } else if (askedSaturday && !replyText.toLowerCase(Locale.ROOT).contains("pareja")) {
                             replyText = HondurasDeliveryPolicy.buildSaturdayReply(
                                     (draft.address != null && !draft.address.isBlank()) ? draft.address : rawText)
-                                    + "\n\n" + buildPromptForStep(requiredStep, draft);
+                                    + "\n\n" + buildPromptForStep(tenantId, requiredStep, draft);
                         } else if (askedSpecificDate && !askedSaturday && !replyText.contains("100%")) {
                             replyText = HondurasDeliveryPolicy.buildSpecificDateReply(
                                     (draft.address != null && !draft.address.isBlank()) ? draft.address : rawText)
-                                    + "\n\n" + buildPromptForStep(requiredStep, draft);
+                                    + "\n\n" + buildPromptForStep(tenantId, requiredStep, draft);
                         }
                     } else if (!allowConfirmNow) {
                         boolean justEnteredConfirm = prevStep != CheckoutStep.CONFIRM;
@@ -391,12 +415,12 @@ public class SalesEngineService implements ProcessMessageUseCase {
                         nextStep = CheckoutStep.CONFIRM;
                         if (askedSaturday) {
                             replyText = HondurasDeliveryPolicy.buildSaturdayReply(draft.address)
-                                    + "\n\n" + buildConciseOrderSummary(draft);
+                                    + "\n\n" + buildConciseOrderSummary(tenantId, draft);
                         } else if (askedSpecificDate) {
                             replyText = HondurasDeliveryPolicy.buildSpecificDateReply(draft.address)
-                                    + "\n\n" + buildConciseOrderSummary(draft);
+                                    + "\n\n" + buildConciseOrderSummary(tenantId, draft);
                         } else if (justEnteredConfirm || !replyText.toLowerCase(Locale.ROOT).contains("confirm")) {
-                            replyText = buildConciseOrderSummary(draft);
+                            replyText = buildConciseOrderSummary(tenantId, draft);
                         }
                     }
                 }
@@ -845,6 +869,31 @@ public class SalesEngineService implements ProcessMessageUseCase {
             HondurasOrderValidator.normalizeAndValidateRtn(rawText).ifPresent(r -> currentDraft.rtn = r);
         }
 
+        // A7: Detectar en cualquier turno si el cliente indicó que su número solo recibe llamadas por WhatsApp
+        if (HondurasOrderValidator.isWhatsappOnlyMention(rawText)) {
+            currentDraft.whatsappOnly = true;
+        }
+
+        // A2 (Slot-filling): extraer datos adicionales válidos presentes en el mismo turno sin sobrescribir datos previos
+        if (rawText != null && !rawText.isBlank()) {
+            if (prevStep != CheckoutStep.ADDRESS && prevStep != CheckoutStep.PHONE
+                    && hasExplicitQuantityInMessage(rawText)) {
+                Integer multiQty = parseQuantityFromText(rawText);
+                if (multiQty != null && multiQty > 0) {
+                    currentDraft.quantity = multiQty;
+                    currentDraft.quantityConfirmed = true;
+                    currentDraft.quantityLabel = multiQty + (multiQty == 1 ? " unidad" : " unidades");
+                    currentDraft.recalculate();
+                }
+            }
+            if ((currentDraft.phone == null || currentDraft.phone.isBlank()) && prevStep != CheckoutStep.INVOICE_RTN) {
+                HondurasOrderValidator.normalizeAndValidatePhone(rawText).ifPresent(p -> currentDraft.phone = p);
+            }
+            if ((currentDraft.address == null || currentDraft.address.isBlank()) && prevStep != CheckoutStep.ADDRESS) {
+                HondurasOrderValidator.extractCityHint(rawText).ifPresent(city -> currentDraft.addressHint = city);
+            }
+        }
+
         String validationError = null;
         boolean isQuestion = isCheckoutQuestion(rawText, normalizeCommand(rawText), prevStep, location);
 
@@ -860,6 +909,11 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     } else if (HondurasOrderValidator.isValidFullName(rawText)) {
                         draft.name = HondurasOrderValidator.extractCleanFullName(rawText);
                         draft.recipientName = draft.name;
+                    } else if (HondurasOrderValidator.extractCityHint(rawText).isPresent()) {
+                        String cityHint = HondurasOrderValidator.extractCityHint(rawText).get();
+                        draft.addressHint = cityHint;
+                        validationError = "Anotamos que la entrega será en " + cityHint + ".\n\n"
+                                + buildPromptForStep(tenant.id(), CheckoutStep.NAME, draft);
                     } else if (hasExplicitQuantityInMessage(rawText)) {
                         Integer qtyUpdate = parseQuantityFromText(rawText);
                         if (qtyUpdate != null && qtyUpdate > 0) {
@@ -869,7 +923,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
                             draft.recalculate();
                             validationError = "Perfecto, anotamos " + draft.quantityLabel + " de " + draft.productName
                                     + " (total " + Money.lempiras(draft.total) + " con envío gratis).\n\n"
-                                    + "Para apartar tu pedido, ¿cuál es tu nombre completo (nombre y apellido)?";
+                                    + buildPromptForStep(tenant.id(), CheckoutStep.NAME, draft);
                         } else {
                             validationError = "Para registrar tu guía de Cargo Expreso necesito tu nombre completo (nombre y al menos un apellido, por ejemplo: Carlos Mendoza):";
                         }
@@ -907,12 +961,15 @@ public class SalesEngineService implements ProcessMessageUseCase {
                                 ? update.deliveryAddress()
                                 : rawText;
                         if (HondurasOrderValidator.isValidHondurasAddress(candidateAddr, location)) {
-                            draft.address = candidateAddr.trim();
-                            draft.agencyPickup = HondurasOrderValidator.isAgencyAddress(candidateAddr);
+                            String cleanAddr = candidateAddr.trim();
+                            if (draft.addressHint != null && !draft.addressHint.isBlank()
+                                    && !normalizeCommand(cleanAddr).contains(normalizeCommand(draft.addressHint))) {
+                                cleanAddr = cleanAddr + ", " + draft.addressHint;
+                            }
+                            draft.address = cleanAddr;
+                            draft.agencyPickup = HondurasOrderValidator.isAgencyAddress(cleanAddr);
                         } else {
-                            validationError = "Para enviar por Cargo Expreso sin retrasos, compártenos tu dirección completa en Honduras:\n"
-                                    + "- Ciudad / Municipio\n- Colonia, barrio o residencial\n- Calle, número de casa y referencia\n"
-                                    + "(O indica una Agencia Cargo Expreso con ciudad, o envía tu ubicación GPS):";
+                            validationError = buildPromptForStep(tenant.id(), CheckoutStep.ADDRESS, draft);
                         }
                     }
                 }
@@ -926,7 +983,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     if (validPhone.isPresent()) {
                         draft.phone = validPhone.get();
                     } else {
-                        validationError = "Por favor indícanos un teléfono válido en Honduras de 8 dígitos que reciba llamadas directas de Cargo Expreso (ejemplo: 9800-8559):";
+                        validationError = "Por favor indícanos un número telefónico de 8 dígitos en Honduras (ejemplo: 9800-8559). Si solo recibe llamadas por WhatsApp, avísanos para indicarlo en la guía:";
                     }
                 }
                 case REQUIRES_INVOICE -> {
@@ -1085,32 +1142,209 @@ public class SalesEngineService implements ProcessMessageUseCase {
     }
 
     private String buildPromptForStep(CheckoutStep step, CheckoutDraft d) {
+        return buildPromptForStep(null, step, d);
+    }
+
+    private String buildPromptForStep(String tenantId, CheckoutStep step, CheckoutDraft d) {
+        Map<String, String> vars = Map.of(
+                "producto", d.productName != null ? d.productName : "",
+                "precio", Money.lempiras(d.unitPrice),
+                "total", Money.lempiras(d.total),
+                "nombre", d.name != null ? d.name : "",
+                "direccion", d.address != null ? d.address : ""
+        );
         return switch (step) {
-            case NAME -> "Para apartar tu " + d.productName + ", ¿cuál es tu nombre completo (nombre y apellido)?";
-            case QUANTITY -> "Gracias, " + d.name + ". ¿Cuántas unidades de " + d.productName + " deseas ordenar? (Ejemplo: 1, 2):";
-            case ADDRESS -> "Anotado. ¿A qué dirección en Honduras te lo enviamos?\n- Ciudad / Municipio\n- Colonia, barrio o residencial\n- Calle, casa y referencia (o Agencia Cargo Expreso / ubicación GPS):";
-            case PHONE -> "Dirección registrada. ¿A qué número telefónico de 8 dígitos en Honduras (que reciba llamadas directas) te contactará Cargo Expreso?";
+            case NAME -> renderCheckoutPrompt(tenantId, CheckoutPromptService.ASK_NAME, vars,
+                    "Para apartar tu " + d.productName + ", ¿cuál es tu nombre completo (nombre y apellido)?");
+            case QUANTITY -> renderCheckoutPrompt(tenantId, CheckoutPromptService.ASK_QUANTITY, vars,
+                    "Gracias, " + d.name + ". ¿Cuántas unidades de " + d.productName + " deseas ordenar? (Ejemplo: 1, 2):");
+            case ADDRESS -> renderCheckoutPrompt(tenantId, CheckoutPromptService.ASK_ADDRESS, vars,
+                    "Anotado. ¿A dónde te lo enviamos? Escríbenos tu dirección como se la explicarías al repartidor, incluyendo tu ciudad o municipio (o el nombre de la Agencia Cargo Expreso si prefieres recogerlo):");
+            case PHONE -> renderCheckoutPrompt(tenantId, CheckoutPromptService.ASK_PHONE, vars,
+                    "Dirección registrada. ¿A qué número telefónico de 8 dígitos te contactará Cargo Expreso? Si ese número solo recibe llamadas por WhatsApp, avísanos para dejarlo indicado en tu guía.");
             case INVOICE_RTN -> "Por favor indícanos tu número de RTN de Honduras (14 dígitos numéricos, ejemplo: 08011990123456):";
             case INVOICE_BUSINESS_NAME -> "RTN registrado (" + d.rtn + "). ¿Cuál es el Nombre o Razón Social de la empresa para la factura?";
-            case CONFIRM -> buildConciseOrderSummary(d);
+            case CONFIRM -> buildConciseOrderSummary(tenantId, d);
             default -> "Hola, ¿en qué puedo ayudarte?";
         };
     }
 
+    private String renderCheckoutPrompt(String tenantId, String stepKey, Map<String, String> vars, String fallback) {
+        if (checkoutPromptService != null && tenantId != null) {
+            String rendered = checkoutPromptService.render(tenantId, stepKey, vars);
+            if (rendered != null && !rendered.isBlank()) {
+                return rendered;
+            }
+        }
+        return fallback;
+    }
+
     private String buildConciseOrderSummary(CheckoutDraft d) {
+        return buildConciseOrderSummary(null, d);
+    }
+
+    private String buildConciseOrderSummary(String tenantId, CheckoutDraft d) {
         String window = HondurasDeliveryPolicy.estimateDeliveryWindow(d.address);
+        String waNote = d.whatsappOnly ? " (Solo llamadas por WhatsApp)" : "";
         String invLine = d.requiresInvoice
                 ? "\n- Factura RTN: " + d.rtn + (d.businessName != null && !d.businessName.isBlank() ? " (" + d.businessName + ")" : "")
                 : "";
+        Map<String, String> vars = Map.of(
+                "producto", d.productName != null ? d.productName : "",
+                "cantidad", d.effectiveQuantityLabel(),
+                "total", Money.lempiras(d.total),
+                "nombre", d.name != null ? d.name : "",
+                "telefono", d.phone != null ? d.phone : "",
+                "nota_whatsapp", waNote,
+                "ventana", window,
+                "direccion", d.address != null ? d.address : "",
+                "factura", invLine
+        );
+        if (checkoutPromptService != null && tenantId != null) {
+            String rendered = checkoutPromptService.render(tenantId, CheckoutPromptService.CONFIRM_SUMMARY, vars);
+            if (rendered != null && !rendered.isBlank()) {
+                return rendered;
+            }
+        }
         return "Resumen de tu pedido listo para confirmar:\n"
                 + "- Producto: " + d.productName + " (" + d.effectiveQuantityLabel() + ")\n"
                 + "- Total: " + Money.lempiras(d.total) + " (Envío gratis)\n"
-                + "- Cliente: " + d.name + " | Tel: " + d.phone + "\n"
+                + "- Cliente: " + d.name + " | Tel: " + d.phone + waNote + "\n"
                 + "- Entrega estimada (" + window + "): " + d.address
                 + invLine + "\n\n"
                 + (d.requiresInvoice
                     ? "Escribe Confirmar para registrar tu pedido."
                     : "Escribe Confirmar para registrar tu pedido (o dime si necesitas factura con RTN).");
+    }
+
+    /**
+     * A5 + A4: Maneja el flujo determinista de Modificar datos desde CONFIRM sin perder el borrador.
+     */
+    private Optional<BotReply> tryHandleOrderModification(
+            String tenantId,
+            ChatSession session,
+            CheckoutStep prevStep,
+            List<Product> catalog,
+            String rawText,
+            String normText,
+            GeoLocation location
+    ) {
+        CheckoutDraft draft = session.getCheckout();
+        if (draft == null || prevStep != CheckoutStep.CONFIRM) {
+            return Optional.empty();
+        }
+
+        // Si solo avisó "solo llamadas por WhatsApp" mientras ve el resumen, actualizar observación y re-mostrar resumen
+        if (HondurasOrderValidator.isWhatsappOnlyMention(rawText) && !draft.whatsappOnly
+                && !containsAny(normText, "confirmar", "confirmo")) {
+            draft.whatsappOnly = true;
+            String reply = "Perfecto, dejamos anotado en tu guía que el número solo recibe llamadas por WhatsApp.\n\n"
+                    + buildConciseOrderSummary(tenantId, draft);
+            return Optional.of(BotReply.text(reply).orderDraft(draft).build(CheckoutStep.CONFIRM));
+        }
+
+        boolean wantsModifyGeneric = "modificar".equals(normText)
+                || "modificar datos".equals(normText)
+                || "cambiar datos".equals(normText)
+                || "editar".equals(normText)
+                || "editar datos".equals(normText)
+                || "btn_modify".equals(normText);
+
+        if (wantsModifyGeneric) {
+            draft.pendingEdit = "ASK";
+            String ask = renderCheckoutPrompt(tenantId, CheckoutPromptService.MODIFY_PROMPT,
+                    Map.of("nombre", draft.name != null ? draft.name : "", "producto", draft.productName != null ? draft.productName : ""),
+                    "Con gusto actualizamos tu pedido. ¿Qué dato deseas cambiar? Puedes indicarme Nombre, Cantidad, Dirección o Teléfono (por ejemplo: \"Cambiar dirección a...\" o \"Quiero 2 unidades\"):");
+            return Optional.of(BotReply.text(ask).orderDraft(draft).build(CheckoutStep.CONFIRM));
+        }
+
+        boolean inModifyChoice = "ASK".equals(draft.pendingEdit)
+                || normText.startsWith("modificar ")
+                || normText.startsWith("cambiar ")
+                || normText.startsWith("corregir ");
+
+        if (!inModifyChoice) {
+            return Optional.empty();
+        }
+
+        // 1. Modificar dirección
+        if (containsAny(normText, "direccion", "entrega", "envio", "domicilio", "agencia")) {
+            draft.pendingEdit = null;
+            String cleaned = rawText.replaceAll("(?i)^(?:modificar|cambiar|corregir)?\\s*(?:la\\s+|mi\\s+)?(?:direcci[oó]n|entrega|env[ií]o)\\s*(?:a|por|:)?\\s*", "").trim();
+            if (HondurasOrderValidator.isValidHondurasAddress(cleaned, location)) {
+                draft.address = cleaned;
+                draft.agencyPickup = HondurasOrderValidator.isAgencyAddress(cleaned);
+                return Optional.of(BotReply.text("Listo, actualizamos tu dirección.\n\n" + buildConciseOrderSummary(tenantId, draft))
+                        .orderDraft(draft).build(CheckoutStep.CONFIRM));
+            }
+            draft.address = "";
+            session.setStep(CheckoutStep.ADDRESS);
+            return Optional.of(BotReply.text(buildPromptForStep(tenantId, CheckoutStep.ADDRESS, draft))
+                    .orderDraft(draft).build(CheckoutStep.ADDRESS));
+        }
+
+        // 2. Modificar nombre
+        if (containsAny(normText, "nombre", "cliente", "destinatario")) {
+            draft.pendingEdit = null;
+            String cleaned = rawText.replaceAll("(?i)^(?:modificar|cambiar|corregir)?\\s*(?:el\\s+|mi\\s+)?(?:nombre|cliente|destinatario)\\s*(?:a|por|:)?\\s*", "").trim();
+            if (HondurasOrderValidator.isValidFullName(cleaned)) {
+                draft.name = HondurasOrderValidator.extractCleanFullName(cleaned);
+                draft.recipientName = draft.name;
+                return Optional.of(BotReply.text("Listo, actualizamos el nombre a " + draft.name + ".\n\n" + buildConciseOrderSummary(tenantId, draft))
+                        .orderDraft(draft).build(CheckoutStep.CONFIRM));
+            }
+            draft.name = "";
+            draft.recipientName = "";
+            session.setStep(CheckoutStep.NAME);
+            return Optional.of(BotReply.text(buildPromptForStep(tenantId, CheckoutStep.NAME, draft))
+                    .orderDraft(draft).build(CheckoutStep.NAME));
+        }
+
+        // 3. Modificar teléfono
+        if (containsAny(normText, "telefono", "celular", "numero", "whatsapp")) {
+            draft.pendingEdit = null;
+            if (HondurasOrderValidator.isWhatsappOnlyMention(rawText)) {
+                draft.whatsappOnly = true;
+            }
+            Optional<String> newPhone = HondurasOrderValidator.normalizeAndValidatePhone(rawText);
+            if (newPhone.isPresent()) {
+                draft.phone = newPhone.get();
+                return Optional.of(BotReply.text("Listo, actualizamos tu teléfono a " + draft.phone + ".\n\n" + buildConciseOrderSummary(tenantId, draft))
+                        .orderDraft(draft).build(CheckoutStep.CONFIRM));
+            }
+            draft.phone = "";
+            session.setStep(CheckoutStep.PHONE);
+            return Optional.of(BotReply.text(buildPromptForStep(tenantId, CheckoutStep.PHONE, draft))
+                    .orderDraft(draft).build(CheckoutStep.PHONE));
+        }
+
+        // 4. Modificar cantidad
+        if (containsAny(normText, "cantidad", "unidades", "piezas", "unidad", "pieza") || hasExplicitQuantityInMessage(rawText)) {
+            draft.pendingEdit = null;
+            Integer newQty = parseQuantityFromText(rawText);
+            if (newQty != null && newQty > 0) {
+                Product prod = resolveProductBySku(draft.productSku, catalog).orElse(null);
+                int limit = HondurasDeliveryPolicy.humanHandoverThreshold(prod, catalog);
+                if (prod != null && newQty >= limit) {
+                    session.setCheckout(null);
+                    session.handoverToHuman();
+                    return Optional.of(BotReply.text(HondurasDeliveryPolicy.buildHumanHandoverForQuantityReply(prod, newQty))
+                            .human(true).build(CheckoutStep.HUMAN));
+                }
+                draft.quantity = newQty;
+                draft.quantityConfirmed = true;
+                draft.quantityLabel = newQty + (newQty == 1 ? " unidad" : " unidades");
+                draft.recalculate();
+                return Optional.of(BotReply.text("Listo, actualizamos la cantidad a " + draft.quantityLabel + ".\n\n" + buildConciseOrderSummary(tenantId, draft))
+                        .orderDraft(draft).build(CheckoutStep.CONFIRM));
+            }
+            draft.quantityConfirmed = false;
+            session.setStep(CheckoutStep.QUANTITY);
+            return Optional.of(BotReply.text(buildPromptForStep(tenantId, CheckoutStep.QUANTITY, draft))
+                    .orderDraft(draft).build(CheckoutStep.QUANTITY));
+        }
+
+        return Optional.empty();
     }
 
     // =========================================================================

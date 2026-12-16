@@ -4,6 +4,7 @@ import com.smakbot.core.domain.model.GeoLocation;
 
 import java.text.Normalizer;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -26,8 +27,32 @@ public final class HondurasOrderValidator {
             "menu", "reiniciar", "nombre", "yo", "consumidor", "final", "factura"
     );
 
+    /** Palabras que invalidan una frase como nombre propio (intenciones de compra, direcciones, ciudades, productos). */
+    private static final Set<String> FORBIDDEN_NAME_TOKENS = Set.of(
+            "quiero", "kiero", "necesito", "busco", "deseo", "dame", "mandame", "manda", "enviar", "envio",
+            "entrega", "entregar", "pedido", "orden", "ordenar", "comprar", "compra", "modificar", "cambiar",
+            "corregir", "actualizar", "cancelar", "confirmar", "precio", "cuanto", "cuesta", "vale", "total",
+            "silla", "sillas", "mesa", "mesas", "escritorio", "mueble", "muebles", "hamaca", "columpio", "set",
+            "unidad", "unidades", "pieza", "piezas", "foto", "fotos", "video", "videos", "catalogo",
+            "direccion", "ubicacion", "calle", "avenida", "ave", "colonia", "barrio", "residencial", "casa",
+            "bloque", "edificio", "agencia", "cargo", "expreso", "caex", "honduras", "ciudad", "municipio",
+            "tegucigalpa", "ceiba", "choloma", "comayagua", "cortes", "roatan", "utila", "progreso", "sps",
+            "whatsapp", "whats", "llamadas", "llamada", "telefono", "celular", "numero", "linea", "saldo",
+            "factura", "rtn", "efectivo", "transferencia", "tarjeta", "garantia", "armado", "mayoreo",
+            "hola", "buenas", "buenos", "dias", "tardes", "noches", "gracias", "favor", "solo"
+    );
+
+    private static final Set<String> FORBIDDEN_NAME_PHRASES = Set.of(
+            "san pedro", "puerto cortes", "la ceiba", "el progreso", "santa rosa",
+            "cargo expreso", "por favor", "solo whatsapp", "la entrega", "el envio"
+    );
+
+    private static final Pattern MULTI_SLOT_NAME_SPLIT = Pattern.compile(
+            "(?i)(?:,|\\s+y\\s+|\\s+pero\\s+|\\s+para\\s+)\\s*(?:quiero|kiero|necesito|dame|m[aá]ndame|env[ií]a|ser[ií]an|son|direcci[oó]n|tel[eé]fono|cel|n[uú]mero|en\\s+la\\s+col|en\\s+barrio|en\\s+san\\s+pedro|en\\s+tegucigalpa|solo\\s+whats).*"
+    );
+
     private static final Set<String> VAGUE_ADDRESSES = Set.of(
-            "tegucigalpa", "san pedro sula", "sps", "la ceiba", "choluteca", "comayagua",
+            "tegucigalpa", "san pedro sula", "san pedro", "sps", "la ceiba", "choluteca", "comayagua",
             "puerto cortes", "danli", "progreso", "el progreso", "honduras", "mi casa",
             "casa", "aqui", "mi trabajo", "trabajo", "oficina", "agencia", "cargo expreso",
             "no se", "pendiente"
@@ -38,26 +63,37 @@ public final class HondurasOrderValidator {
     public static String extractCleanFullName(String raw) {
         if (raw == null) return "";
         String cleaned = raw.trim()
-                .replaceAll("^(?i)(mi nombre es|me llamo|soy|nombre completo[:\\s]*|nombre[:\\s]*|destinatario[:\\s]*)\\s+", "")
+                .replaceAll("^(?i)(mi nombre es|me llamo|soy|a nombre de|nombre completo[:\\s]*|nombre[:\\s]*|destinatario[:\\s]*)\\s+", "")
                 .replaceAll("\\s+", " ")
                 .trim();
+        // Si el mensaje trae nombre + otro dato ("Adrián García, quiero dos"), aislar el segmento del nombre
+        cleaned = MULTI_SLOT_NAME_SPLIT.matcher(cleaned).replaceFirst("").trim();
+        cleaned = cleaned.replaceAll("[,.;:]+$", "").trim();
         return cleaned;
     }
 
     public static boolean isValidFullName(String raw) {
         String clean = extractCleanFullName(raw);
-        if (clean.length() < 5 || clean.length() > 120) return false;
+        if (clean.length() < 5 || clean.length() > 80) return false;
         if (CONTAINS_DIGIT.matcher(clean).matches()) return false;
         if (clean.contains("?") || clean.contains("¿") || clean.contains("http")) return false;
 
         String norm = normalize(clean);
         if (NON_NAME_WORDS.contains(norm)) return false;
 
+        for (String phrase : FORBIDDEN_NAME_PHRASES) {
+            if (norm.contains(phrase)) return false;
+        }
+
         String[] parts = clean.split("\\s+");
-        if (parts.length < 2) return false;
+        if (parts.length < 2 || parts.length > 6) return false;
 
         int validParts = 0;
         for (String p : parts) {
+            String normToken = normalize(p);
+            if (FORBIDDEN_NAME_TOKENS.contains(normToken)) {
+                return false;
+            }
             String stripped = p.replaceAll("[^\\p{L}]", "");
             if (stripped.length() >= 2 && ALPHA_WORD.matcher(stripped).matches()) {
                 validParts++;
@@ -95,8 +131,67 @@ public final class HondurasOrderValidator {
             return trimmed.length() >= 12 && words.length >= 2;
         }
 
-        // Dirección domiciliaria Honduras: requiere al menos 12 chars y 3 palabras reales (ciudad + colonia/barrio + calle/casa/referencia)
-        return trimmed.length() >= 12 && words.length >= 3;
+        // Dirección domiciliaria Honduras: acepta descripciones informales por referencias
+        // ("la casa verde del barrio X dos calles abajo de la iglesia") con al menos 10 chars y 2+ palabras
+        return trimmed.length() >= 10 && words.length >= 2;
+    }
+
+    /**
+     * Detecta si el cliente indicó que su número únicamente recibe llamadas por WhatsApp
+     * (sin línea celular tradicional / sin saldo).
+     */
+    public static boolean isWhatsappOnlyMention(String raw) {
+        if (raw == null || raw.isBlank()) return false;
+        String norm = normalize(raw);
+        return norm.contains("solo whatsapp")
+                || norm.contains("solo whats")
+                || norm.contains("solo por whatsapp")
+                || norm.contains("solo por whats")
+                || norm.contains("solo llamadas de whatsapp")
+                || norm.contains("solo llamadas por whatsapp")
+                || norm.contains("llamadas de whatsapp")
+                || norm.contains("llamadas por whatsapp")
+                || norm.contains("unicamente whatsapp")
+                || norm.contains("unicamente por whatsapp")
+                || norm.contains("sin linea")
+                || norm.contains("no tiene linea")
+                || norm.contains("no tengo linea")
+                || norm.contains("sin saldo")
+                || norm.contains("no tiene saldo")
+                || norm.contains("no recibe llamadas")
+                || norm.contains("solo wa");
+    }
+
+    /**
+     * Extrae una pista de ciudad/zona de entrega si el cliente dijo algo como
+     * "Quiero la entrega en San Pedro" antes de dar su dirección completa.
+     */
+    public static Optional<String> extractCityHint(String raw) {
+        if (raw == null || raw.isBlank()) return Optional.empty();
+        String norm = normalize(raw);
+        Map<String, String> cities = Map.ofEntries(
+                Map.entry("san pedro sula", "San Pedro Sula"),
+                Map.entry("san pedro", "San Pedro Sula"),
+                Map.entry("sps", "San Pedro Sula"),
+                Map.entry("tegucigalpa", "Tegucigalpa"),
+                Map.entry("la ceiba", "La Ceiba"),
+                Map.entry("puerto cortes", "Puerto Cortés"),
+                Map.entry("choloma", "Choloma"),
+                Map.entry("el progreso", "El Progreso"),
+                Map.entry("santa rosa de copan", "Santa Rosa de Copán"),
+                Map.entry("comayagua", "Comayagua"),
+                Map.entry("choluteca", "Choluteca"),
+                Map.entry("danli", "Danlí"),
+                Map.entry("siguatepeque", "Siguatepeque"),
+                Map.entry("juticalpa", "Juticalpa"),
+                Map.entry("villanueva", "Villanueva")
+        );
+        for (Map.Entry<String, String> e : cities.entrySet()) {
+            if (norm.contains(e.getKey())) {
+                return Optional.of(e.getValue());
+            }
+        }
+        return Optional.empty();
     }
 
     public static Optional<String> normalizeAndValidatePhone(String raw) {

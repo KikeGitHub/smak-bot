@@ -36,8 +36,27 @@ public record Order(
         String cancellationReason,
         String cancelledBy,
         OffsetDateTime cancelledAt,
-        List<OrderAuditEvent> auditHistory
+        List<OrderAuditEvent> auditHistory,
+        boolean whatsappOnly,
+        String shippingNotes
 ) {
+    /** Constructor retrocompatible sin whatsappOnly / shippingNotes. */
+    public Order(
+            UUID id, String tenantId, String orderNumber, String customerName, String customerPhone,
+            String deliveryAddress, Double gpsLatitude, Double gpsLongitude, String gpsMapUrl,
+            String productSku, String productName, int quantity, BigDecimal unitPrice, BigDecimal total,
+            OrderStatus status, boolean requiresInvoice, String rtn, String businessName,
+            String trackingNumber, String trackingCarrier, OffsetDateTime createdAt,
+            String sourceChannel, String sourceSessionId, String clientIp,
+            String cancellationReason, String cancelledBy, OffsetDateTime cancelledAt,
+            List<OrderAuditEvent> auditHistory
+    ) {
+        this(id, tenantId, orderNumber, customerName, customerPhone, deliveryAddress,
+                gpsLatitude, gpsLongitude, gpsMapUrl, productSku, productName, quantity, unitPrice, total,
+                status, requiresInvoice, rtn, businessName, trackingNumber, trackingCarrier, createdAt,
+                sourceChannel, sourceSessionId, clientIp, cancellationReason, cancelledBy, cancelledAt,
+                auditHistory, false, null);
+    }
     public static Order fromDraft(String tenantId, CheckoutDraft d) {
         return fromDraft(tenantId, d, "WEB", null, null);
     }
@@ -53,9 +72,10 @@ public record Order(
         String invoiceNote = d.requiresInvoice
                 ? "Factura RTN: " + d.rtn + (d.businessName != null ? " (" + d.businessName + ")" : "")
                 : "Consumidor Final";
+        String waAudit = d.whatsappOnly ? " · Obs: Solo recibe llamadas por WhatsApp" : "";
         String initNote = "Pedido registrado en BD · Teléfono cliente: " + d.phone
                 + " · Entrega: " + d.address
-                + " · " + invoiceNote;
+                + " · " + invoiceNote + waAudit;
 
         List<OrderAuditEvent> events = List.of(new OrderAuditEvent(
                 "CREATED",
@@ -73,7 +93,8 @@ public record Order(
                 OrderStatus.PENDIENTE, d.requiresInvoice, d.rtn, d.businessName,
                 null, "Cargo Expreso", null,
                 channelLabel, sourceSessionId, clientIp,
-                null, null, null, events
+                null, null, null, events,
+                d.whatsappOnly, d.shippingNotes()
         );
     }
 
@@ -122,9 +143,27 @@ public record Order(
             String newCancellationReason,
             String actor
     ) {
+        return withStatusUpdate(newStatus, newTracking, newCarrier, newCancellationReason, actor, null, null);
+    }
+
+    public Order withStatusUpdate(
+            OrderStatus newStatus,
+            String newTracking,
+            String newCarrier,
+            String newCancellationReason,
+            String actor,
+            Boolean newWhatsappOnly,
+            String newShippingNotes
+    ) {
         OrderStatus effectiveStatus = newStatus != null ? newStatus : this.status;
         String effectiveTracking = (newTracking != null && !newTracking.isBlank()) ? newTracking.trim() : trackingNumber;
-        String effectiveCarrier = (newCarrier != null && !newCarrier.isBlank()) ? newCarrier.trim() : trackingCarrier;
+        String effectiveCarrier = (newCarrier != null && !newCarrier.isBlank()) ? newCarrier.trim() : (trackingCarrier != null ? trackingCarrier : "Cargo Expreso");
+        boolean effectiveWhatsappOnly = newWhatsappOnly != null ? newWhatsappOnly : this.whatsappOnly;
+        String effectiveShippingNotes = newShippingNotes != null
+                ? (newShippingNotes.isBlank() ? null : newShippingNotes.trim())
+                : (effectiveWhatsappOnly && (shippingNotes == null || shippingNotes.isBlank())
+                        ? "Solo recibe llamadas por WhatsApp"
+                        : shippingNotes);
 
         String effectiveReason = cancellationReason;
         String effectiveCancelledBy = cancelledBy;
@@ -149,6 +188,9 @@ public record Order(
         if (effectiveTracking != null && !effectiveTracking.isBlank() && effectiveStatus != OrderStatus.CANCELADO) {
             note.append(" · Guía: ").append(effectiveTracking).append(" (").append(effectiveCarrier).append(")");
         }
+        if (effectiveShippingNotes != null && !effectiveShippingNotes.isBlank()) {
+            note.append(" · Obs: ").append(effectiveShippingNotes);
+        }
         if (effectiveStatus == OrderStatus.CANCELADO && effectiveReason != null) {
             note.append(" · Motivo: ").append(effectiveReason);
         }
@@ -166,7 +208,8 @@ public record Order(
                 effectiveTracking, effectiveCarrier, createdAt,
                 sourceChannel, sourceSessionId, clientIp,
                 effectiveReason, effectiveCancelledBy, effectiveCancelledAt,
-                List.copyOf(updatedEvents)
+                List.copyOf(updatedEvents),
+                effectiveWhatsappOnly, effectiveShippingNotes
         );
     }
 }
