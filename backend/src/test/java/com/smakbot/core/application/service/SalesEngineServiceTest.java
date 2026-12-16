@@ -1284,4 +1284,47 @@ class SalesEngineServiceTest {
         assertEquals("Cargo Expreso", rDone.confirmedOrder().trackingCarrier());
         assertNull(rDone.confirmedOrder().trackingNumber(), "La guía inicial debe quedar vacía");
     }
+
+    @Test
+    @DisplayName("BD-Primero y homologación: 'quiero 3' repetido responde siempre homologado sin cortar ni perder nombre/dirección")
+    void testHomologatedQuiero3PreservesCheckoutDataAndNeverCutsFlow() {
+        when(productRepo.findActiveByTenant("tenant-hn-muebles")).thenReturn(List.of(wynnChair));
+
+        String cid = "client-homolog-3-" + UUID.randomUUID();
+
+        // 1. Consultar producto para fijarlo en sesión
+        salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "Precio de la silla Wynn", null
+        ));
+
+        // 2. Escribir "quiero 3" la primera vez -> homologado, pide NAME
+        BotReply r1 = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "quiero 3", null
+        ));
+        assertEquals(CheckoutStep.NAME, r1.step());
+        assertEquals(3, r1.orderDraft().quantity);
+        assertTrue(r1.text().contains("3 unidades"), "Debe confirmar 3 unidades: " + r1.text());
+
+        // 3. Escribir "quiero 3" una segunda vez -> respuesta idéntica y homologada, sigue en NAME
+        BotReply r2 = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "quiero 3", null
+        ));
+        assertEquals(CheckoutStep.NAME, r2.step());
+        assertEquals(r1.text(), r2.text(), "Respuestas ante 'quiero 3' deben estar 100% homologadas");
+
+        // 4. Dar nombre completo -> avanza a ADDRESS
+        BotReply rName = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "Carlos Mendoza", null
+        ));
+        assertEquals(CheckoutStep.ADDRESS, rName.step());
+        assertEquals("Carlos Mendoza", rName.orderDraft().name);
+
+        // 5. Escribir "quiero 3" estando en ADDRESS -> NO pierde "Carlos Mendoza" y continúa pidiendo ADDRESS
+        BotReply r3 = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "quiero 3", null
+        ));
+        assertEquals(CheckoutStep.ADDRESS, r3.step(), "No debe perder el nombre ni regresar a NAME");
+        assertEquals("Carlos Mendoza", r3.orderDraft().name, "Debe conservar el nombre previamente capturado");
+        assertEquals(3, r3.orderDraft().quantity);
+    }
 }

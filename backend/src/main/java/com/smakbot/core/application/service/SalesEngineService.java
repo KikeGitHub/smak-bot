@@ -182,7 +182,39 @@ public class SalesEngineService implements ProcessMessageUseCase {
         List<CampaignContext> activeCampaigns = loadActiveCampaigns(tenantId);
         List<Order> customerOrders = loadRelevantOrdersForCustomer(tenantId, session, msg, rawText);
 
-        // 7. Invocar asistente IA (gpt-4o-mini o motor de respaldo grounded en BD)
+        // 6a. Capa BD-Primero: detectar fuente/campaña y expandir texto con diccionario de sinónimos de BD
+        Optional<Product> campaignProd = matchCampaignProduct(rawText, normText, activeCampaigns, catalog);
+        if (campaignProd.isPresent()) {
+            session.setSelectedSku(campaignProd.get().sku());
+            session.addOfferedSku(campaignProd.get().sku());
+        }
+        String expandedNormText = expandWithDbSynonyms(normText, activeRules);
+
+        // 6b. Capa BD-Primero: si coincide con una Pregunta/Regla exacta en BD (bot_rules), responder homologado sin pasar por GPT
+        // y si hay checkout activo, continuar sin cortar la captura de nombre/dirección/teléfono.
+        Optional<BotReply> dbRuleReply = tryMatchDbFaqRule(
+                tenantId, session, prevStep, catalog, activeRules, rawText, normText, expandedNormText, effectiveLocation
+        );
+        if (dbRuleReply.isPresent()) {
+            session.addTurn("user", rawText);
+            session.addTurn("assistant", dbRuleReply.get().text());
+            sessionRepo.save(session);
+            return dbRuleReply.get();
+        }
+
+        // 6c. Capa BD-Primero: intención pura de cantidad ("quiero 3", "quiero 3 piezas", "dame 2") -> respuesta 100% homologada
+        // usando checkout_prompts de BD y conservando todos los datos ya capturados.
+        Optional<BotReply> pureQtyReply = tryHandlePureQuantityIntent(
+                tenant, session, prevStep, catalog, rawText, normText, expandedNormText
+        );
+        if (pureQtyReply.isPresent()) {
+            session.addTurn("user", rawText);
+            session.addTurn("assistant", pureQtyReply.get().text());
+            sessionRepo.save(session);
+            return pureQtyReply.get();
+        }
+
+        // 7. Si no hubo match determinista en BD, invocar GPT (gpt-4.1-mini) para respuesta coherente grounded en BD
         AssistantDecision decision = aiAssistant.generateReply(
                 tenant,
                 catalog,
@@ -371,6 +403,15 @@ public class SalesEngineService implements ProcessMessageUseCase {
                         } else {
                             session.setStep(requiredStep);
                             nextStep = requiredStep;
+                            // Homologación de flujo de compra: al avanzar limpiamente de un paso a otro (NAME->ADDRESS, ADDRESS->PHONE, etc.),
+                            // usar la plantilla editable de BD (checkout_prompts) para que las respuestas sean siempre coherentes y homologadas.
+                            if (!isQuestion && prevStep != requiredStep && prevStep != CheckoutStep.IDLE
+                                    && (requiredStep == CheckoutStep.QUANTITY || requiredStep == CheckoutStep.ADDRESS || requiredStep == CheckoutStep.PHONE)) {
+                                replyText = buildPromptForStep(tenantId, requiredStep, draft);
+                            } else if (isQuestion && !replyText.contains("?")) {
+                                // Si GPT respondió una duda abierta durante el checkout, reanudar el paso pendiente sin cortar la captura
+                                replyText = replyText + "\n\n" + buildPromptForStep(tenantId, requiredStep, draft);
+                            }
                         }
 
                         // A1: En el primer mensaje de intención de compra (IDLE -> NAME), confirmar siempre producto + precio + envío gratis
@@ -1345,6 +1386,244 @@ public class SalesEngineService implements ProcessMessageUseCase {
         }
 
         return Optional.empty();
+    }
+
+    // =========================================================================
+    // CAPA BD-PRIMERO: CAMPAÑAS, SINÓNIMOS, REGLAS FAQ Y CANTIDAD HOMOLOGADA
+    // =========================================================================
+
+    private Optional<Product> matchCampaignProduct(
+            String rawText,
+            String normText,
+            List<CampaignContext> campaigns,
+            List<Product> catalog
+    ) {
+        if (campaigns == null || campaigns.isEmpty() || (rawText == null || rawText.isBlank())) {
+            return Optional.empty();
+        }
+        String rawLower = rawText.toLowerCase(Locale.ROOT);
+        for (CampaignContext c : campaigns) {
+            boolean matched = false;
+            if (c.url() != null && !c.url().isBlank() && rawLower.contains(c.url().trim().toLowerCase(Locale.ROOT))) {
+                matched = true;
+            } else if (c.headline() != null && c.headline().trim().length() >= 8) {
+                String normHeadline = normalizeCommand(c.headline());
+                if (!normHeadline.isBlank() && normText.contains(normHeadline)) {
+                    matched = true;
+                }
+            }
+            if (matched && c.sku() != null && !c.sku().isBlank()) {
+                Optional<Product> p = resolveProductBySku(c.sku(), catalog);
+                if (p.isPresent()) return p;
+            }
+        }
+        return Optional.empty();
+    }
+
+    private String expandWithDbSynonyms(String normText, List<RuleContext> activeRules) {
+        if (normText == null || normText.isBlank() || activeRules == null || activeRules.isEmpty()) {
+            return normText != null ? normText : "";
+        }
+        StringBuilder expanded = new StringBuilder(normText);
+        String padded = " " + normText + " ";
+        for (RuleContext r : activeRules) {
+            if (!"Sinónimos y Términos Equivalentes".equals(r.category()) || r.trainingPhrases() == null) {
+                continue;
+            }
+            String normConcept = normalizeCommand(r.name());
+            for (String word : r.trainingPhrases()) {
+                String nw = normalizeCommand(word);
+                if (!nw.isBlank() && padded.contains(" " + nw + " ")) {
+                    if (!normConcept.isBlank() && !padded.contains(" " + normConcept + " ")) {
+                        expanded.append(" ").append(normConcept);
+                    }
+                }
+            }
+        }
+        return expanded.toString().trim();
+    }
+
+    private Optional<BotReply> tryMatchDbFaqRule(
+            String tenantId,
+            ChatSession session,
+            CheckoutStep prevStep,
+            List<Product> catalog,
+            List<RuleContext> activeRules,
+            String rawText,
+            String normText,
+            String expandedNormText,
+            GeoLocation location
+    ) {
+        if (activeRules == null || activeRules.isEmpty() || normText == null || normText.isBlank()) {
+            return Optional.empty();
+        }
+        // No interceptar como FAQ si el cliente está respondiendo un dato válido del paso actual
+        if (prevStep == CheckoutStep.NAME && HondurasOrderValidator.isValidFullName(rawText)) return Optional.empty();
+        if (prevStep == CheckoutStep.ADDRESS && HondurasOrderValidator.isValidHondurasAddress(rawText, location)) return Optional.empty();
+        if (prevStep == CheckoutStep.PHONE && HondurasOrderValidator.isValidHondurasPhone(rawText)) return Optional.empty();
+        if (prevStep == CheckoutStep.CONFIRM && containsAny(normText, "confirmar", "confirmo", "modificar", "cambiar")) return Optional.empty();
+        if (isPhotoQuery(normText) || isRealPhotosQuery(normText) || isVideoQuery(normText)) return Optional.empty();
+
+        RuleContext bestRule = null;
+        int bestScore = 0;
+
+        for (RuleContext rule : activeRules) {
+            if ("Sinónimos y Términos Equivalentes".equals(rule.category())) continue;
+            if (rule.trainingPhrases() == null || rule.trainingPhrases().isEmpty()) continue;
+
+            for (String phrase : rule.trainingPhrases()) {
+                String np = normalizeCommand(phrase);
+                if (np.length() < 4) continue;
+
+                int score = 0;
+                if (normText.equals(np) || expandedNormText.equals(np)) {
+                    score = 100 + np.length();
+                } else if (normText.contains(np) || expandedNormText.contains(np)) {
+                    // Evitar falsos positivos de frases muy cortas sueltas dentro de mensajes largos
+                    if (np.length() >= 7 || np.contains(" ")) {
+                        score = 60 + np.length();
+                    }
+                }
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestRule = rule;
+                }
+            }
+        }
+
+        if (bestRule == null) {
+            return Optional.empty();
+        }
+
+        Product currentProd = resolveProductBySku(session.getSelectedSku(), catalog).orElse(null);
+        String baseReply = bestRule.response();
+        if (baseReply == null || baseReply.isBlank()) {
+            if (currentProd != null) {
+                baseReply = currentProd.inStock() ? bestRule.responseInStock() : bestRule.responseOutOfStock();
+            } else {
+                baseReply = bestRule.responseInStock();
+            }
+        }
+        if (baseReply == null || baseReply.isBlank()) {
+            return Optional.empty();
+        }
+
+        String finalReply = HondurasDeliveryPolicy.sanitizeCustomerReply(baseReply);
+        CheckoutStep stepToKeep = prevStep;
+
+        // Nunca cortar el flujo de compra: si hay borrador activo, continuar pidiendo el dato pendiente
+        if (session.inCheckout() && session.getCheckout() != null) {
+            CheckoutDraft draft = session.getCheckout();
+            Product prodForDraft = resolveProductBySku(draft.productSku, catalog).orElse(currentProd);
+            CheckoutStep required = computeNextPendingStep(draft, prodForDraft);
+            session.setStep(required);
+            stepToKeep = required;
+            finalReply = finalReply + "\n\n" + buildPromptForStep(tenantId, required, draft);
+        }
+
+        return Optional.of(BotReply.text(finalReply)
+                .product(currentProd)
+                .orderDraft(session.getCheckout())
+                .build(stepToKeep));
+    }
+
+    private Optional<BotReply> tryHandlePureQuantityIntent(
+            Tenant tenant,
+            ChatSession session,
+            CheckoutStep prevStep,
+            List<Product> catalog,
+            String rawText,
+            String normText,
+            String expandedNormText
+    ) {
+        if (rawText == null || rawText.isBlank()) return Optional.empty();
+        if (rawText.contains("?") || rawText.contains("¿")) return Optional.empty();
+        if (isCheckoutQuestion(rawText, normText, prevStep, null)) return Optional.empty();
+        if (looksLikeAddressText(rawText)) return Optional.empty();
+        if (HondurasOrderValidator.isValidFullName(rawText)) return Optional.empty();
+        if (HondurasOrderValidator.isValidHondurasPhone(rawText)) return Optional.empty();
+        if (prevStep == CheckoutStep.PHONE || prevStep == CheckoutStep.INVOICE_RTN || prevStep == CheckoutStep.INVOICE_BUSINESS_NAME) {
+            return Optional.empty();
+        }
+
+        // Detectar frases de intención de cantidad ("quiero 3", "quiero 3 piezas", "dame 2", "serian 3", "3 unidades")
+        boolean hasQtyPhrase = containsAny(normText, "quiero", "kiero", "dame", "necesito", "serian", "ponme", "mandame", "llevo")
+                || normText.matches("^\\d{1,2}(\\s+(piezas?|unidades?|sillas?|sets?))?$")
+                || normText.matches("^(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho)(\\s+(piezas?|unidades?|sillas?|sets?))?$");
+        if (!hasQtyPhrase || !hasExplicitQuantityInMessage(rawText)) {
+            return Optional.empty();
+        }
+
+        Integer qty = parseQuantityFromText(rawText);
+        if (qty == null || qty <= 0) {
+            return Optional.empty();
+        }
+
+        // Resolver producto: primero del mensaje (con sinónimos), luego del borrador o de la sesión
+        Product prod = matchProductFromCatalog(expandedNormText, catalog)
+                .orElseGet(() -> {
+                    if (session.getCheckout() != null) {
+                        return resolveProductBySku(session.getCheckout().productSku, catalog).orElse(null);
+                    }
+                    return resolveProductBySku(session.getSelectedSku(), catalog).orElse(null);
+                });
+        if (prod == null) {
+            return Optional.empty();
+        }
+
+        session.setSelectedSku(prod.sku());
+        session.addOfferedSku(prod.sku());
+
+        // 1. Validar stock en tiempo real
+        if (prod.stock() <= 0) {
+            String outMsg = "El modelo " + prod.name() + " se encuentra temporalmente agotado. ¿Te gustaría que te muestre otro modelo similar disponible?";
+            session.setCheckout(null);
+            session.setStep(CheckoutStep.IDLE);
+            return Optional.of(BotReply.text(outMsg).product(prod).build(CheckoutStep.IDLE));
+        }
+
+        // 2. Validar regla de especialista de mayoreo (SET >= 2, individuales >= 5)
+        int handoverLimit = HondurasDeliveryPolicy.humanHandoverThreshold(prod, catalog);
+        if (qty >= handoverLimit) {
+            session.setCheckout(null);
+            session.handoverToHuman();
+            String handoverMsg = HondurasDeliveryPolicy.buildHumanHandoverForQuantityReply(prod, qty);
+            return Optional.of(BotReply.text(handoverMsg).product(prod).human(true).build(CheckoutStep.HUMAN));
+        }
+
+        if (qty > prod.stock()) {
+            String lowStockMsg = "De momento solo nos quedan " + prod.stock()
+                    + (prod.stock() == 1 ? " unidad disponible" : " unidades disponibles")
+                    + " de " + prod.name() + ". ¿Te apartamos esa cantidad?";
+            return Optional.of(BotReply.text(lowStockMsg).product(prod).orderDraft(session.getCheckout()).build(prevStep));
+        }
+
+        // 3. Crear o actualizar borrador SIN PERDER ningún dato previo (nombre, dirección, teléfono, whatsappOnly)
+        CheckoutDraft draft = session.getCheckout();
+        if (draft == null) {
+            draft = CheckoutDraft.start(prod, qty, generateOrderNumber(tenant), true);
+            session.setCheckout(draft);
+        } else {
+            if (!prod.sku().equalsIgnoreCase(draft.productSku)) {
+                draft.applyProduct(prod);
+            }
+            draft.quantity = qty;
+            draft.quantityConfirmed = true;
+            draft.quantityLabel = qty + (qty == 1 ? " unidad" : " unidades");
+            draft.recalculate();
+        }
+
+        CheckoutStep nextRequired = computeNextPendingStep(draft, prod);
+        session.setStep(nextRequired);
+
+        String reply = "Perfecto, anotamos " + draft.quantityLabel + " de " + prod.name()
+                + " (total " + Money.lempiras(draft.total) + " con envío gratis y pago contra entrega).\n\n"
+                + buildPromptForStep(tenant.id(), nextRequired, draft);
+
+        return Optional.of(BotReply.text(HondurasDeliveryPolicy.sanitizeCustomerReply(reply))
+                .product(prod)
+                .orderDraft(draft)
+                .build(nextRequired));
     }
 
     // =========================================================================
