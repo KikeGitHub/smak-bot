@@ -47,7 +47,7 @@
 
       <button type="button" (click)="setSection('flujo-compra')" [class.active]="activeSection === 'flujo-compra'" class="nav-btn">
         <span class="nav-label"><span>🛒</span> Flujo de Compra</span>
-        <span class="nav-badge">{{ checkoutPrompts.length || 6 }}</span>
+        <span class="nav-badge">{{ checkoutPrompts.length || 17 }}</span>
       </button>
 
       <button type="button" (click)="setSection('campanas')" [class.active]="activeSection === 'campanas'" class="nav-btn">
@@ -466,19 +466,38 @@
           <div>
             <div class="title-row">
               <h2 class="panel-title">Flujo de Confirmación de Compra</h2>
-              <span class="count-pill">{{ checkoutPrompts.length }} pasos</span>
+              <span class="count-pill">{{ checkoutPrompts.length }} pasos configurables</span>
             </div>
             <p class="panel-sub">
-              Edita los mensajes que envía el bot al pedir nombre, cantidad, dirección y teléfono. Los cambios se aplican de inmediato sin perder los datos que el cliente ya proporcionó.
+              Personaliza cada mensaje que el bot usa para saludar, cotizar, pedir datos del cliente, confirmar pedidos, canalizar a mayoreo y notificar despachos. El bot toma estos textos como referencia oficial sin perder el hilo de la compra.
             </p>
           </div>
         </div>
 
+        <div class="flex flex-wrap gap-2 mb-4" *ngIf="checkoutPromptGroups.length > 0">
+          <button type="button"
+                  (click)="checkoutPromptGroupFilter = 'all'"
+                  class="btn-sm"
+                  [ngClass]="checkoutPromptGroupFilter === 'all' ? 'btn-primary btn-emerald' : 'btn-secondary'">
+            Todos ({{ checkoutPrompts.length }})
+          </button>
+          <button *ngFor="let g of checkoutPromptGroups"
+                  type="button"
+                  (click)="checkoutPromptGroupFilter = g"
+                  class="btn-sm"
+                  [ngClass]="checkoutPromptGroupFilter === g ? 'btn-primary btn-emerald' : 'btn-secondary'">
+            {{ g }}
+          </button>
+        </div>
+
         <div class="rules-grid">
-          <div *ngFor="let p of checkoutPrompts" class="rule-card">
+          <div *ngFor="let p of filteredCheckoutPrompts" class="rule-card">
             <div class="rule-card-header">
               <div>
-                <h3 class="rule-title">{{ p.label }}</h3>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span *ngIf="p.group" class="badge badge-inactive text-[10px]">{{ p.group }}</span>
+                  <h3 class="rule-title">{{ p.label }}</h3>
+                </div>
                 <p class="text-xs text-slate-500 mt-1">{{ p.description }}</p>
               </div>
               <span class="badge" [ngClass]="p.customized ? 'badge-blue' : 'badge-inactive'">
@@ -490,9 +509,15 @@
               <textarea [(ngModel)]="p.promptText" rows="4" class="control text-sm w-full"></textarea>
             </div>
 
-            <div class="flex flex-wrap gap-1.5 mt-2" *ngIf="p.variables?.length">
-              <span class="text-[11px] text-slate-500 mr-1">Variables disponibles:</span>
-              <code *ngFor="let v of p.variables" class="text-[11px] px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded">{{ v }}</code>
+            <div class="flex flex-wrap items-center gap-1.5 mt-2" *ngIf="p.variables?.length">
+              <span class="text-[11px] text-slate-500 mr-1">Insertar variable:</span>
+              <button *ngFor="let v of p.variables"
+                      type="button"
+                      (click)="insertPromptVariable(p, v)"
+                      title="Clic para insertar en el texto"
+                      class="text-[11px] px-2 py-0.5 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-800 text-slate-700 rounded border border-slate-200 cursor-pointer font-mono">
+                + {{ v }}
+              </button>
             </div>
 
             <div class="flex justify-end gap-2 mt-3 pt-3 border-t border-slate-100">

@@ -176,6 +176,7 @@ export interface OrderAuditDTO {
 
 export interface CheckoutPromptDTO {
   stepKey: string;
+  group?: string;
   label: string;
   description: string;
   promptText: string;

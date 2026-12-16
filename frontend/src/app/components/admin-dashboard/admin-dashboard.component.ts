@@ -56,6 +56,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
 
   // FLUJO DE COMPRA EDITABLE POR TENANT
   checkoutPrompts: CheckoutPromptDTO[] = [];
+  checkoutPromptGroupFilter: string = 'all';
   savingPromptKey: string | null = null;
   private ordersPollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -334,6 +335,28 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
       next: (data) => { this.checkoutPrompts = data || []; },
       error: () => { this.checkoutPrompts = []; }
     });
+  }
+
+  get checkoutPromptGroups(): string[] {
+    const groups: string[] = [];
+    for (const p of this.checkoutPrompts) {
+      const g = p.group || 'General';
+      if (!groups.includes(g)) groups.push(g);
+    }
+    return groups;
+  }
+
+  get filteredCheckoutPrompts(): CheckoutPromptDTO[] {
+    if (this.checkoutPromptGroupFilter === 'all') {
+      return this.checkoutPrompts;
+    }
+    return this.checkoutPrompts.filter(p => (p.group || 'General') === this.checkoutPromptGroupFilter);
+  }
+
+  insertPromptVariable(p: CheckoutPromptDTO, variable: string): void {
+    const current = p.promptText || '';
+    const sep = current.length > 0 && !current.endsWith(' ') && !current.endsWith('\n') ? ' ' : '';
+    p.promptText = `${current}${sep}${variable}`;
   }
 
   saveCheckoutPrompt(p: CheckoutPromptDTO): void {
@@ -1277,10 +1300,17 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     if (!this.selectedOrder) return;
     const guideText = this.newTrackingNumber.trim() || '(Pendiente de asignar)';
     const notesLine = this.newShippingNotes.trim() ? `\nObservación de guía: ${this.newShippingNotes.trim()}` : '';
-    this.dispatchPreviewMessage =
-      `Hola ${this.selectedOrder.customerName}, tu pedido ${this.selectedOrder.orderNumber} será enviado por ${this.newCarrier}.\n` +
-      `Número de guía: ${guideText}.${notesLine}\n` +
-      `Puedes consultar el estado de tu envío con nosotros en cualquier momento.`;
+    const configured = this.checkoutPrompts.find(p => p.stepKey === 'DISPATCH_NOTIFICATION')?.promptText;
+    const template = configured || (
+      'Hola {nombre}, tu pedido {orden} ha sido despachado por Cargo Expreso.\n' +
+      'Número de guía: {guia}.{observacion}\n' +
+      'Puedes consultar el estado de tu envío con nosotros en cualquier momento.'
+    );
+    this.dispatchPreviewMessage = template
+      .replace(/\{nombre\}/g, this.selectedOrder.customerName || '')
+      .replace(/\{orden\}/g, this.selectedOrder.orderNumber || '')
+      .replace(/\{guia\}/g, guideText)
+      .replace(/\{observacion\}/g, notesLine);
   }
 
   get isDispatchSaveDisabled(): boolean {
