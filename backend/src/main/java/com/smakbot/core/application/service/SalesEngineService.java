@@ -347,8 +347,14 @@ public class SalesEngineService implements ProcessMessageUseCase {
                             nextStep = requiredStep;
                             if (!isQuestion) {
                                 replyText = buildPromptForStep(requiredStep, draft);
-                            } else if (!replyText.contains("?")) {
-                                replyText = replyText + "\n\n" + buildPromptForStep(requiredStep, draft);
+                            } else {
+                                // Limpiar cualquier petición prematura de dirección/teléfono cuando aún falta el nombre
+                                if (requiredStep == CheckoutStep.NAME) {
+                                    replyText = replyText.replaceAll("(?im)\\n*[^\\n]*(?:ind[ií]came|comp[aá]rteme|env[ií]ame)[^\\n]*(?:direcci[oó]n|tel[eé]fono)[^\\n]*\\.?$", "").trim();
+                                }
+                                if (!replyText.contains("?") && !replyText.toLowerCase(Locale.ROOT).contains("nombre completo")) {
+                                    replyText = replyText + "\n\n" + buildPromptForStep(requiredStep, draft);
+                                }
                             }
                         } else {
                             session.setStep(requiredStep);
@@ -854,6 +860,19 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     } else if (HondurasOrderValidator.isValidFullName(rawText)) {
                         draft.name = HondurasOrderValidator.extractCleanFullName(rawText);
                         draft.recipientName = draft.name;
+                    } else if (hasExplicitQuantityInMessage(rawText)) {
+                        Integer qtyUpdate = parseQuantityFromText(rawText);
+                        if (qtyUpdate != null && qtyUpdate > 0) {
+                            draft.quantity = qtyUpdate;
+                            draft.quantityConfirmed = true;
+                            draft.quantityLabel = qtyUpdate + (qtyUpdate == 1 ? " unidad" : " unidades");
+                            draft.recalculate();
+                            validationError = "Perfecto, anotamos " + draft.quantityLabel + " de " + draft.productName
+                                    + " (total " + Money.lempiras(draft.total) + " con envío gratis).\n\n"
+                                    + "Para apartar tu pedido, ¿cuál es tu nombre completo (nombre y apellido)?";
+                        } else {
+                            validationError = "Para registrar tu guía de Cargo Expreso necesito tu nombre completo (nombre y al menos un apellido, por ejemplo: Carlos Mendoza):";
+                        }
                     } else {
                         validationError = "Para registrar tu guía de Cargo Expreso necesito tu nombre completo (nombre y al menos un apellido, por ejemplo: Carlos Mendoza):";
                     }
@@ -1268,16 +1287,35 @@ public class SalesEngineService implements ProcessMessageUseCase {
         return candidate;
     }
 
+    private static final Pattern PLUS_CODE_PATTERN = Pattern.compile("\\b[A-Z0-9]{4}\\+[A-Z0-9]{2,4}\\b");
+
+    private boolean looksLikeAddressText(String rawText) {
+        if (rawText == null || rawText.isBlank()) return false;
+        if (PLUS_CODE_PATTERN.matcher(rawText).find()) return true;
+        String norm = " " + normalizeCommand(rawText) + " ";
+        return containsAny(norm, " calle ", " ave ", " avenida ", " colonia ", " col ", " barrio ", " residencial ",
+                " edificio ", " bloque ", " boulevard ", " blvd ", " pasaje ", " cuadra ", " codigo postal ",
+                " puerto cortes ", " san pedro sula ", " tegucigalpa ", " la ceiba ", " choloma ", " comayagua ");
+    }
+
+    private static final Pattern NON_QTY_UNIT_AFTER_NUMBER = Pattern.compile(
+            "(?i)\\b(\\d{1,3})\\s*(calle|ave\\.?|avenida|piso|nivel|bloque|casa|cuadra|km|cm|mm|kg|lbs?|pulgadas?|d[ií]as?|horas?|meses?|a[nñ]os?|grados?|°)\\b"
+    );
+
     private boolean hasExplicitQuantityInMessage(String rawText) {
         if (rawText == null || rawText.isBlank()) return false;
-        if (STANDALONE_QTY_DIGITS.matcher(rawText).find()) return true;
-        String norm = normalizeCommand(rawText);
+        if (looksLikeAddressText(rawText)) return false;
+        String cleaned = NON_QTY_UNIT_AFTER_NUMBER.matcher(rawText).replaceAll(" ");
+        if (STANDALONE_QTY_DIGITS.matcher(cleaned).find()) return true;
+        String norm = normalizeCommand(cleaned);
         return containsAny(norm, "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho");
     }
 
     private Integer parseQuantityFromText(String rawText) {
         if (rawText == null || rawText.isBlank()) return null;
-        Matcher m = STANDALONE_QTY_DIGITS.matcher(rawText);
+        if (looksLikeAddressText(rawText)) return null;
+        String cleaned = NON_QTY_UNIT_AFTER_NUMBER.matcher(rawText).replaceAll(" ");
+        Matcher m = STANDALONE_QTY_DIGITS.matcher(cleaned);
         if (m.find()) {
             try {
                 int v = Integer.parseInt(m.group(1));
@@ -1285,7 +1323,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
             } catch (NumberFormatException ignored) {
             }
         }
-        String norm = normalizeCommand(rawText);
+        String norm = normalizeCommand(cleaned);
         if (containsAny(norm, "uno", "una", "un")) return 1;
         if (containsAny(norm, "dos")) return 2;
         if (containsAny(norm, "tres")) return 3;

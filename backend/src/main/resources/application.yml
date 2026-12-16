@@ -66,7 +66,7 @@ smakbot:
     api-key: ${TRANSCRIPTION_API_KEY:sales-secret-api-key-change-in-prod}
   openai:
     api-key: ${OPENAI_API_KEY:}
-    model: ${OPENAI_MODEL:gpt-4o-mini}
+    model: ${OPENAI_MODEL:gpt-4.1-mini}
     transcription-model: ${OPENAI_TRANSCRIPTION_MODEL:gpt-4o-mini-transcribe}
     base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}
   cloudinary:

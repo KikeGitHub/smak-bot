@@ -45,11 +45,11 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
 
     public OpenAiSalesAssistantAdapter(
             @Value("${smakbot.openai.api-key:}") String openAiApiKey,
-            @Value("${smakbot.openai.model:gpt-4o-mini}") String openAiModel,
+            @Value("${smakbot.openai.model:gpt-4.1-mini}") String openAiModel,
             @Value("${smakbot.openai.base-url:https://api.openai.com/v1}") String openAiBaseUrl,
             ObjectMapper objectMapper) {
         this.openAiApiKey = openAiApiKey != null ? openAiApiKey.trim() : "";
-        this.openAiModel = (openAiModel != null && !openAiModel.isBlank()) ? openAiModel.trim() : "gpt-4o-mini";
+        this.openAiModel = (openAiModel != null && !openAiModel.isBlank()) ? openAiModel.trim() : "gpt-4.1-mini";
         this.openAiBaseUrl = (openAiBaseUrl != null && !openAiBaseUrl.isBlank()) ? openAiBaseUrl.trim()
                 : "https://api.openai.com/v1";
         this.objectMapper = objectMapper;

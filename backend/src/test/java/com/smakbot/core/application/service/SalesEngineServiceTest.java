@@ -1172,5 +1172,38 @@ class SalesEngineServiceTest {
                 "NO debe responder error de guía ante 'cuanto por 2 sillas': " + rQuote2.text());
         assertTrue(rQuote2.text().contains("5,900") || rQuote2.text().contains("5900"),
                 "Debe mostrar el total por 2 sillas: " + rQuote2.text());
+
+        // 4. Cliente dice "quiero 3 piezas" estando en NAME -> actualiza cantidad a 3 y responde amablemente
+        BotReply rQty3 = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "quiero 3 piezas", null
+        ));
+        assertFalse(rQty3.text().toLowerCase().contains("para registrar tu guía"),
+                "NO debe dar error brusco de guía ante 'quiero 3 piezas': " + rQty3.text());
+        assertNotNull(rQty3.orderDraft());
+        assertEquals(3, rQty3.orderDraft().quantity, "Debe actualizar el borrador a 3 unidades");
+    }
+
+    @Test
+    @DisplayName("Dirección con número de calle ('9 Calle') NO debe interpretarse como 9 unidades ni disparar mayoreo")
+    void testAddressWithStreetNumberDoesNotTriggerWholesaleQuantity() {
+        when(productRepo.findActiveByTenant("tenant-hn-muebles")).thenReturn(List.of(wynnChair));
+
+        String cid = "client-addr-9calle-" + UUID.randomUUID();
+        salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "Quiero comprar 1 silla Wynn", null
+        ));
+        salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "Carlos Mendoza", null
+        ));
+
+        BotReply rAddr = salesEngine.process(new IncomingMessage(
+                "tenant-hn-muebles", Channel.WHATSAPP, cid,
+                "R3W6+JH4 entre 4ta y 5ta Ave. Edificio KRISALES, 9 Calle, 21301 Puerto Cortes, Cortés, Honduras", null
+        ));
+
+        assertFalse(rAddr.human(), "Una dirección con '9 Calle' NUNCA debe disparar traslado a mayoreo: " + rAddr.text());
+        assertEquals(CheckoutStep.PHONE, rAddr.step(), "Debe aceptar la dirección y avanzar a PHONE");
+        assertNotNull(rAddr.orderDraft());
+        assertEquals(1, rAddr.orderDraft().quantity, "La cantidad debe permanecer en 1, no en 9");
     }
 }
