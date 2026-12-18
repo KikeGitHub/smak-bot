@@ -146,18 +146,15 @@ public class WhatsAppWebhookController {
     }
 
     private String resolveAppSecret(String phoneNumberId) {
-        Optional<WhatsAppConfig> configOpt = (phoneNumberId != null && !phoneNumberId.isBlank())
-                ? configRepositoryPort.findByPhoneNumberId(phoneNumberId)
-                : Optional.empty();
-        if (configOpt.isEmpty()) {
-            configOpt = configRepositoryPort.findByTenantId("smak");
-        }
-        String secretFromDb = configOpt.map(WhatsAppConfig::appSecret)
-                .filter(s -> s != null && !s.isBlank())
-                .map(String::trim)
-                .orElse(null);
-        if (secretFromDb != null) {
-            return secretFromDb;
+        if (phoneNumberId != null && !phoneNumberId.isBlank()) {
+            String secretFromDb = configRepositoryPort.findByPhoneNumberId(phoneNumberId)
+                    .map(WhatsAppConfig::appSecret)
+                    .filter(s -> s != null && !s.isBlank())
+                    .map(String::trim)
+                    .orElse(null);
+            if (secretFromDb != null) {
+                return secretFromDb;
+            }
         }
         return !configuredAppSecret.isBlank() ? configuredAppSecret : null;
     }
@@ -323,7 +320,8 @@ public class WhatsAppWebhookController {
             byte[] imageBytes = notificationSenderPort.downloadMedia(config, mediaId);
             if (imageBytes != null && imageBytes.length > 0) {
                 log.info("Imagen descargada con éxito de Meta ({} bytes). Analizando con GPT-4o-mini Vision...", imageBytes.length);
-                ProductVisionPort.ProductVisionResult vision = productVisionPort.analyzeImage(imageBytes, mimeType, userCaption);
+                ProductVisionPort.ProductVisionResult vision = productVisionPort.analyzeImage(
+                        config.tenantId(), imageBytes, mimeType, userCaption);
                 if (vision != null && vision.hasSku()) {
                     log.info("SKU detectado en imagen: [{}] (Producto: {}, Precio: {})", vision.sku(), vision.productName(), vision.detectedPrice());
                     messageText = "Quiero el producto con SKU " + vision.sku()

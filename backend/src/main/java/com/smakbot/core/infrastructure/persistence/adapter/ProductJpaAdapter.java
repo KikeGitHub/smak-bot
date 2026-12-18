@@ -14,6 +14,8 @@ import org.springframework.context.event.EventListener;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
 import java.util.List;
@@ -107,7 +109,7 @@ public class ProductJpaAdapter implements ProductRepositoryPort {
         }
         int updated = repo.decrementStockAtomically(productId, tenantId, quantity);
         if (updated > 0) {
-            evictCatalogCache(tenantId);
+            evictCatalogCacheAfterCommit(tenantId);
             return true;
         }
         return false;
@@ -121,6 +123,23 @@ public class ProductJpaAdapter implements ProductRepositoryPort {
         }
         int updated = repo.incrementStockAtomically(productId, tenantId, quantity);
         if (updated > 0) {
+            evictCatalogCacheAfterCommit(tenantId);
+        }
+    }
+
+    private void evictCatalogCacheAfterCommit(String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    evictCatalogCache(tenantId);
+                }
+            });
+        } else {
             evictCatalogCache(tenantId);
         }
     }

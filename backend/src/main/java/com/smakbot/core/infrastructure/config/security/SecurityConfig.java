@@ -99,6 +99,7 @@ public class SecurityConfig {
         publicConfig.setAllowedOriginPatterns(List.of("*"));
         publicConfig.setAllowedMethods(Arrays.asList("GET", "POST", "OPTIONS"));
         publicConfig.setAllowedHeaders(Arrays.asList("Content-Type", "X-Tenant-ID", "X-Session-ID", "Accept", "Origin"));
+        publicConfig.setExposedHeaders(List.of("X-Session-ID"));
         publicConfig.setAllowCredentials(false);
         source.registerCorsConfiguration("/api/v1/chat/**", publicConfig);
         source.registerCorsConfiguration("/api/v1/images/file/**", publicConfig);

@@ -12,7 +12,11 @@ public interface ProductVisionPort {
         OTHER
     }
 
-    ProductVisionResult analyzeImage(byte[] imageBytes, String mimeType, String caption);
+    ProductVisionResult analyzeImage(String tenantId, byte[] imageBytes, String mimeType, String caption);
+
+    default ProductVisionResult analyzeImage(byte[] imageBytes, String mimeType, String caption) {
+        return analyzeImage("unknown", imageBytes, mimeType, caption);
+    }
 
     record ProductVisionResult(
             String sku,

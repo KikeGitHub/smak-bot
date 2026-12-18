@@ -22,6 +22,7 @@ export class ChatWidgetComponent implements OnInit, AfterViewChecked, OnDestroy 
   messages: ChatMessage[] = [];
   inputMessage: string = '';
   isTyping: boolean = false;
+  typingStatusLabel: string = 'Escribiendo...';
   trackingCodeInput: string = '';
   showTrackingModal: boolean = false;
   trackedOrder: OrderDTO | null = null;
@@ -83,44 +84,68 @@ export class ChatWidgetComponent implements OnInit, AfterViewChecked, OnDestroy 
 
     this.inputMessage = '';
     this.isTyping = true;
+    this.typingStatusLabel = 'Analizando tu consulta...';
 
-    this.chatRepo.sendMessage(this.tenantId, this.sessionId, text).subscribe({
-      next: (reply) => {
-        this.isTyping = false;
-        const botMsg: ChatMessage = {
-          id: 'msg-bot-' + Date.now(),
-          sender: 'bot',
-          text: reply.text,
-          timestamp: new Date(),
-          step: reply.step,
-          imageUrl: reply.imageUrl,
-          images: reply.images,
-          videoUrl: reply.videoUrl,
-          product: reply.product,
-          order: reply.order,
-          buttons: reply.buttons,
-          // Habilitar nota de voz interactiva estilo WhatsApp
-          audioVoiceNote: true,
-          audioWaveform: this.speechService.generateWaveform(26),
-          audioDuration: this.speechService.estimateDuration(reply.text),
-          playbackElapsed: 0,
-          playbackPercent: 0,
-          playbackSpeed: 1.0,
-          isPlaying: false
-        };
-        this.messages.push(botMsg);
-      },
-      error: (err) => {
-        this.isTyping = false;
-        this.messages.push({
-          id: 'msg-err-' + Date.now(),
-          sender: 'system',
-          text: '⚠️ No pudimos conectar con el servidor. Reintentando...',
-          timestamp: new Date()
-        });
-        console.error('Error enviando mensaje:', err);
-      }
-    });
+    const handleBotReply = (reply: any) => {
+      this.isTyping = false;
+      this.typingStatusLabel = 'Escribiendo...';
+      const botMsg: ChatMessage = {
+        id: 'msg-bot-' + Date.now(),
+        sender: 'bot',
+        text: reply.text,
+        timestamp: new Date(),
+        step: reply.step,
+        imageUrl: reply.imageUrl,
+        images: reply.images,
+        videoUrl: reply.videoUrl,
+        product: reply.product,
+        order: reply.order,
+        buttons: reply.buttons,
+        // Habilitar nota de voz interactiva estilo WhatsApp
+        audioVoiceNote: true,
+        audioWaveform: this.speechService.generateWaveform(26),
+        audioDuration: this.speechService.estimateDuration(reply.text),
+        playbackElapsed: 0,
+        playbackPercent: 0,
+        playbackSpeed: 1.0,
+        isPlaying: false
+      };
+      this.messages.push(botMsg);
+      this.scrollToBottom();
+    };
+
+    const handleBotError = (err: any) => {
+      this.isTyping = false;
+      this.typingStatusLabel = 'Escribiendo...';
+      this.messages.push({
+        id: 'msg-err-' + Date.now(),
+        sender: 'system',
+        text: '⚠️ No pudimos conectar con el servidor. Reintentando...',
+        timestamp: new Date()
+      });
+      console.error('Error enviando mensaje:', err);
+    };
+
+    if (this.chatRepo.sendMessageStream) {
+      this.chatRepo.sendMessageStream(this.tenantId, this.sessionId, text).subscribe({
+        next: (event) => {
+          if (event.type === 'status') {
+            this.typingStatusLabel = event.label || 'Escribiendo...';
+            this.scrollToBottom();
+          } else if (event.type === 'response') {
+            handleBotReply(event.payload);
+          } else if (event.type === 'error' && this.isTyping) {
+            handleBotError(new Error(event.message));
+          }
+        },
+        error: (err) => handleBotError(err)
+      });
+    } else {
+      this.chatRepo.sendMessage(this.tenantId, this.sessionId, text).subscribe({
+        next: (reply) => handleBotReply(reply),
+        error: (err) => handleBotError(err)
+      });
+    }
   }
 
   // --- MÉTODOS DE AUDIO Y TRANSCRIPCIÓN (STT / TTS) ---

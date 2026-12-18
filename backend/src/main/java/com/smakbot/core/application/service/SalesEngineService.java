@@ -67,10 +67,16 @@ public class SalesEngineService implements ProcessMessageUseCase {
     private final SpringDataSynonymRepository synonymRepo;
     private final CheckoutPromptService checkoutPromptService;
     private PlatformTransactionManager transactionManager;
+    private HumanHandoffNotifierService humanHandoffNotifier;
 
     @Autowired(required = false)
     public void setTransactionManager(PlatformTransactionManager transactionManager) {
         this.transactionManager = transactionManager;
+    }
+
+    @Autowired(required = false)
+    public void setHumanHandoffNotifier(HumanHandoffNotifierService humanHandoffNotifier) {
+        this.humanHandoffNotifier = humanHandoffNotifier;
     }
 
     @Autowired
@@ -110,6 +116,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
     @Override
     @Transactional
     public BotReply process(IncomingMessage msg) {
+        TurnProgressPublisher.emit("analyzing", "Analizando tu consulta...");
         String tenantId = msg.tenantId();
         Tenant tenant = tenantRepo.findById(tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Tenant no encontrado: " + tenantId));
@@ -126,6 +133,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
 
         session.setLastInteraction(OffsetDateTime.now());
         healPollutedCheckoutDraft(session, catalog);
+        CheckoutDraft initialDraftSnapshot = session.getCheckout();
         CheckoutStep prevStep = session.getStep() != null ? session.getStep() : CheckoutStep.IDLE;
 
         String rawText = msg.text() != null ? msg.text().trim() : "";
@@ -143,6 +151,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
         // 1. Comandos globales deterministas de reinicio / menú
         if (RESET_COMMANDS.contains(normText)) {
             session.reset();
+            clearHandoffIfPresent(tenantId, sessionId);
             BotReply welcome = buildWelcomeReply(tenant, catalog, true);
             session.addTurn("user", rawText);
             session.addTurn("assistant", welcome.text());
@@ -186,6 +195,10 @@ public class SalesEngineService implements ProcessMessageUseCase {
             session.addTurn("user", rawText);
             session.addTurn("assistant", modifyReply.get().text());
             sessionRepo.save(session);
+            if (modifyReply.get().step() == CheckoutStep.HUMAN) {
+                triggerHandoffNotification(tenantId, effectiveMsg, session, initialDraftSnapshot,
+                        modifyReply.get().product(), "Mayoreo (>= 5 piezas / >= 2 sets)", extractFirstPositiveInt(rawText));
+            }
             return modifyReply.get();
         }
 
@@ -240,6 +253,10 @@ public class SalesEngineService implements ProcessMessageUseCase {
             session.addTurn("user", rawText);
             session.addTurn("assistant", pureQtyReply.get().text());
             sessionRepo.save(session);
+            if (pureQtyReply.get().step() == CheckoutStep.HUMAN) {
+                triggerHandoffNotification(tenantId, effectiveMsg, session, initialDraftSnapshot,
+                        pureQtyReply.get().product(), "Mayoreo (>= 5 piezas / >= 2 sets)", extractFirstPositiveInt(rawText));
+            }
             return pureQtyReply.get();
         }
 
@@ -353,6 +370,9 @@ public class SalesEngineService implements ProcessMessageUseCase {
         }
         boolean customerRequestedInvoiceNow = HondurasOrderValidator.explicitInvoiceRequested(rawText);
         if (!decision.cancelCheckout() && (!decision.confirmOrderNow() || customerRequestedInvoiceNow)) {
+            if (session.inCheckout() || decision.draftUpdate() != null || customerRequestedInvoiceNow) {
+                TurnProgressPublisher.emit("validating_order", "Validando disponibilidad y preparando tu resumen...");
+            }
             validationError = applyDraftUpdatesAndValidate(
                     session, prevStep, decision.draftUpdate(), selectedProduct, catalog, tenant, rawText, effectiveLocation, aiNonDataIntent
             );
@@ -550,6 +570,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     nextStep = CheckoutStep.HUMAN;
                     replyText = HondurasDeliveryPolicy.buildHumanHandoverForQuantityReply(currentProd, draft.quantity);
                 } else {
+                    TurnProgressPublisher.emit("validating_order", "Validando disponibilidad y preparando tu resumen...");
                     try {
                         confirmedOrder = confirmOrderWithAtomicStock(tenantId, tenant, draft, msg, orderStockItems);
                         session.completeCheckout(confirmedOrder.orderNumber());
@@ -817,6 +838,19 @@ public class SalesEngineService implements ProcessMessageUseCase {
         session.addTurn("assistant", replyText);
         sessionRepo.save(session);
 
+        if (nextStep == CheckoutStep.HUMAN || session.isHuman()) {
+            boolean isExplicitHuman = containsAny(normText, "asesor", "asesora", "humano", "humana",
+                    "hablar con alguien", "con una persona", "persona real", "operador");
+            String handoffReason = isExplicitHuman
+                    ? "Solicitud de asesor humano"
+                    : "Mayoreo (>= 5 piezas / >= 2 sets)";
+            Integer reqQty = (decision.draftUpdate() != null && decision.draftUpdate().quantity() != null)
+                    ? decision.draftUpdate().quantity()
+                    : extractFirstPositiveInt(rawText);
+            triggerHandoffNotification(tenantId, effectiveMsg, session, initialDraftSnapshot,
+                    selectedProduct, handoffReason, reqQty);
+        }
+
         return BotReply.text(replyText)
                 .product(selectedProduct)
                 .images(imagesToSend)
@@ -828,6 +862,42 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 .build(nextStep);
     }
 
+    private void triggerHandoffNotification(
+            String tenantId,
+            IncomingMessage msg,
+            ChatSession session,
+            CheckoutDraft draftSnapshot,
+            Product product,
+            String reason,
+            Integer requestedQty) {
+        if (humanHandoffNotifier == null) {
+            return;
+        }
+        humanHandoffNotifier.notifyHandoff(tenantId, msg, session, draftSnapshot, product, reason, requestedQty);
+    }
+
+    private void clearHandoffIfPresent(String tenantId, String sessionId) {
+        if (humanHandoffNotifier != null) {
+            humanHandoffNotifier.clearHandoffNotification(tenantId, sessionId);
+        }
+    }
+
+    private Integer extractFirstPositiveInt(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        Matcher m = Pattern.compile("\\b(\\d{1,3})\\b").matcher(text);
+        if (m.find()) {
+            try {
+                int val = Integer.parseInt(m.group(1));
+                return val > 0 ? val : null;
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
     @Override
     @Transactional
     public void resetSession(IncomingMessage identity) {
@@ -836,6 +906,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
             s.reset();
             sessionRepo.save(s);
         });
+        clearHandoffIfPresent(identity.tenantId(), sessionId);
     }
 
     // =========================================================================

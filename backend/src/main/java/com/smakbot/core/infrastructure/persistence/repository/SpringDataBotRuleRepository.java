@@ -9,5 +9,6 @@ import java.util.List;
 @Repository
 public interface SpringDataBotRuleRepository extends JpaRepository<BotRuleEntity, String> {
     List<BotRuleEntity> findByTenantIdOrderByCreatedAtAsc(String tenantId);
+    List<BotRuleEntity> findByTenantIdAndEnabledTrueOrderByCreatedAtAsc(String tenantId);
 }
 

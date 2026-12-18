@@ -14,7 +14,9 @@ import {
 } from '../../models/chat.models';
 
 import { RouterModule } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { AuthService, AuthUser } from '../../services/auth.service';
+import { HandoffAlertEvent, HandoffAlertSseService } from '../../services/handoff-alert-sse.service';
 import {
   GlobalMetricsDTO,
   SuperAdminService,
@@ -216,10 +218,17 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
 
   currentUser: AuthUser | null = null;
 
+  // ALERTAS DE HANDOFF HUMANO EN TIEMPO REAL (SSE)
+  handoffAlerts: HandoffAlertEvent[] = [];
+  handoffSseConnected: boolean = false;
+  resumingSessionId: string | null = null;
+  private handoffSubs: Subscription[] = [];
+
   constructor(
     @Inject(CHAT_WIDGET_REPOSITORY_PORT) private readonly chatRepo: ChatWidgetRepositoryPort,
     public readonly authService: AuthService,
     private readonly superAdminService: SuperAdminService,
+    private readonly handoffSseService: HandoffAlertSseService,
     private readonly http: HttpClient
   ) {}
 
@@ -233,6 +242,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
 
     this.loadTenants();
     this.loadAllData();
+    this.initHandoffSse();
 
     // Si es Super Admin, precargar consola global SaaS
     if (this.authService.isSuperAdmin()) {
@@ -242,6 +252,42 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.stopOrdersAutoRefresh();
+    this.handoffSubs.forEach(s => s.unsubscribe());
+    this.handoffSubs = [];
+    this.handoffSseService.disconnect();
+  }
+
+  private initHandoffSse(): void {
+    this.handoffSubs.push(
+      this.handoffSseService.alerts$.subscribe(alerts => {
+        this.handoffAlerts = alerts;
+      }),
+      this.handoffSseService.connected$.subscribe(connected => {
+        this.handoffSseConnected = connected;
+      }),
+      this.handoffSseService.incomingAlert$.subscribe(alert => {
+        this.notify(`Escalamiento comercial: ${alert.customerName} (${alert.reason})`);
+      })
+    );
+    this.handoffSseService.connect(this.tenantId);
+  }
+
+  resumeBotFromAlert(alert: HandoffAlertEvent): void {
+    this.resumingSessionId = alert.sessionId;
+    this.handoffSseService.resumeBot(this.tenantId, alert.sessionId).subscribe({
+      next: () => {
+        this.resumingSessionId = null;
+        this.notify(`Control devuelto al bot para ${alert.customerName}.`);
+      },
+      error: () => {
+        this.resumingSessionId = null;
+        this.notify('No se pudo devolver el control al bot. Intenta de nuevo.');
+      }
+    });
+  }
+
+  dismissHandoffAlert(sessionId: string): void {
+    this.handoffSseService.dismissAlert(sessionId);
   }
 
   private startOrdersAutoRefresh(): void {
@@ -410,6 +456,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     this.selectedSmartLinkSku = '';
     this.testerResult = null;
     this.loadAllData();
+    this.handoffSseService.connect(newTenantId);
     this.notify(`Comercio cambiado a ${this.activeTenant.name}`);
   }
 

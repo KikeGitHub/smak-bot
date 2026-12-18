@@ -51,6 +51,16 @@ public class WhatsAppConfigJpaAdapter implements WhatsAppConfigRepositoryPort {
         String waba = (envWabaId != null && !envWabaId.isBlank()) ? envWabaId : e.getWabaId();
         String token = (envAccessToken != null && !envAccessToken.isBlank()) ? envAccessToken : e.getAccessToken();
         String verify = (envVerifyToken != null && !envVerifyToken.isBlank()) ? envVerifyToken : e.getVerifyToken();
-        return new WhatsAppConfig(e.getTenantId(), phoneId, waba, token, verify, e.getAppSecret());
+        boolean alertEnabled = e.getHandoffAlertEnabled() == null || Boolean.TRUE.equals(e.getHandoffAlertEnabled());
+        return new WhatsAppConfig(
+                e.getTenantId(),
+                phoneId,
+                waba,
+                token,
+                verify,
+                e.getAppSecret(),
+                e.getSalesAlertPhone(),
+                alertEnabled
+        );
     }
 }

@@ -44,6 +44,7 @@ public class ChatRateLimitFilter extends OncePerRequestFilter {
     private static final Logger log = LoggerFactory.getLogger(ChatRateLimitFilter.class);
     private static final String MSG_KEY_PREFIX = "smakbot:chat:rl:msg:";
     private static final String TRK_KEY_PREFIX = "smakbot:chat:rl:trk:";
+    private static final String RST_KEY_PREFIX = "smakbot:chat:rl:rst:";
     private static final String RATE_LIMIT_JSON = "{\"error\": \"Demasiadas solicitudes. Intenta de nuevo en un minuto.\"}";
 
     private final StringRedisTemplate redisTemplate;
@@ -51,10 +52,21 @@ public class ChatRateLimitFilter extends OncePerRequestFilter {
     private final boolean redisEnabled;
     private final int messageMaxPerWindow;
     private final int trackingMaxPerWindow;
+    private final int resetMaxPerWindow;
     private final long windowSeconds;
 
     private record MemoryCounter(AtomicInteger count, Instant expiresAt) {}
     private final Map<String, MemoryCounter> memoryFallback = new ConcurrentHashMap<>();
+
+    public ChatRateLimitFilter(
+            StringRedisTemplate redisTemplate,
+            ObjectMapper objectMapper,
+            boolean redisEnabled,
+            int messageMaxPerWindow,
+            int trackingMaxPerWindow,
+            long windowSeconds) {
+        this(redisTemplate, objectMapper, redisEnabled, messageMaxPerWindow, trackingMaxPerWindow, 10, windowSeconds);
+    }
 
     @Autowired
     public ChatRateLimitFilter(
@@ -63,12 +75,14 @@ public class ChatRateLimitFilter extends OncePerRequestFilter {
             @Value("${smakbot.redis.enabled:true}") boolean redisEnabled,
             @Value("${smakbot.security.chat-message-max-per-minute:20}") int messageMaxPerWindow,
             @Value("${smakbot.security.chat-tracking-max-per-minute:15}") int trackingMaxPerWindow,
+            @Value("${smakbot.security.chat-reset-max-per-minute:10}") int resetMaxPerWindow,
             @Value("${smakbot.security.chat-rate-limit-window-seconds:60}") long windowSeconds) {
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
         this.redisEnabled = redisEnabled;
         this.messageMaxPerWindow = messageMaxPerWindow;
         this.trackingMaxPerWindow = trackingMaxPerWindow;
+        this.resetMaxPerWindow = resetMaxPerWindow;
         this.windowSeconds = windowSeconds;
     }
 
@@ -93,7 +107,8 @@ public class ChatRateLimitFilter extends OncePerRequestFilter {
 
         HttpServletRequest requestToPass = request;
 
-        if ("POST".equalsIgnoreCase(method) && "/api/v1/chat/message".equals(uri)) {
+        if ("POST".equalsIgnoreCase(method)
+                && ("/api/v1/chat/message".equals(uri) || "/api/v1/chat/message/stream".equals(uri))) {
             String sessionId = request.getHeader("X-Session-ID");
             if (!StringUtils.hasText(sessionId)) {
                 CachedBodyHttpServletRequest wrapped = new CachedBodyHttpServletRequest(request);
@@ -112,6 +127,13 @@ public class ChatRateLimitFilter extends OncePerRequestFilter {
             String key = TRK_KEY_PREFIX + sanitizeKeyPart(clientIp);
             if (!tryAcquire(key, trackingMaxPerWindow)) {
                 log.warn("Rate limit excedido en GET /api/v1/chat/tracking/** para IP={}", clientIp);
+                writeTooManyRequests(response);
+                return;
+            }
+        } else if ("POST".equalsIgnoreCase(method) && "/api/v1/chat/reset".equals(uri)) {
+            String key = RST_KEY_PREFIX + sanitizeKeyPart(clientIp);
+            if (!tryAcquire(key, resetMaxPerWindow)) {
+                log.warn("Rate limit excedido en POST /api/v1/chat/reset para IP={}", clientIp);
                 writeTooManyRequests(response);
                 return;
             }

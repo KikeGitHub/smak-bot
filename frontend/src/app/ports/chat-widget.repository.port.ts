@@ -1,6 +1,6 @@
 import { InjectionToken } from '@angular/core';
 import { Observable } from 'rxjs';
-import { BotResponseDTO, CampaignDTO, LocationPayload, OrderDTO, ProductDTO, RuleDTO, TenantDTO } from '../models/chat.models';
+import { BotResponseDTO, CampaignDTO, ChatStreamEvent, LocationPayload, OrderDTO, ProductDTO, RuleDTO, TenantDTO } from '../models/chat.models';
 
 /**
  * Puerto Abstracto del Patrón Bridge (SDOP Framework).
@@ -10,6 +10,9 @@ import { BotResponseDTO, CampaignDTO, LocationPayload, OrderDTO, ProductDTO, Rul
 export interface ChatWidgetRepositoryPort {
   /** Enviar mensaje o ubicación del usuario al motor comercial */
   sendMessage(tenantId: string, sessionId: string, message: string, location?: LocationPayload): Observable<BotResponseDTO>;
+
+  /** Enviar mensaje con Streaming SSE de estados de progreso y respuesta final estructurada */
+  sendMessageStream?(tenantId: string, sessionId: string, message: string, location?: LocationPayload): Observable<ChatStreamEvent>;
 
   /** Consultar estatus y guía de Cargo Expreso por código de orden o tracking */
   trackOrder(tenantId: string, code: string): Observable<OrderDTO>;

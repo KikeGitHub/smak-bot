@@ -184,3 +184,10 @@ export interface CheckoutPromptDTO {
   variables: string[];
   customized: boolean;
 }
+
+
+export type ChatStreamEvent =
+  | { type: 'status'; stage: string; label: string }
+  | { type: 'response'; payload: BotResponseDTO }
+  | { type: 'error'; message: string }
+  | { type: 'done' };

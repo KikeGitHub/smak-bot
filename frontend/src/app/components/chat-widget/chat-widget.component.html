@@ -139,13 +139,16 @@
         </div>
       </div>
 
-      <!-- Indicador de Bot Escribiendo -->
+      <!-- Indicador de Bot Escribiendo con Estado SSE en Tiempo Real -->
       <div class="message-row row-bot typing-row" *ngIf="isTyping">
         <div class="message-avatar">🤖</div>
         <div class="message-bubble bubble-bot typing-bubble">
-          <span class="dot"></span>
-          <span class="dot"></span>
-          <span class="dot"></span>
+          <span class="typing-dots">
+            <span class="dot"></span>
+            <span class="dot"></span>
+            <span class="dot"></span>
+          </span>
+          <span class="typing-status-label">{{ typingStatusLabel }}</span>
         </div>
       </div>
 

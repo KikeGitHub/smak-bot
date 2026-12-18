@@ -28,8 +28,9 @@
         </div>
       </div>
       <div class="tenant-card-footer">
-        <span class="sync-status"><i class="pulse-dot"></i>Sincronizado</span>
-        <span class="product-count">{{ products.length }} productos</span>
+        <span class="sync-status"><i class="pulse-dot"></i>{{ handoffSseConnected ? 'SSE En vivo' : 'Sincronizado' }}</span>
+        <span class="product-count" *ngIf="handoffAlerts.length === 0">{{ products.length }} productos</span>
+        <span class="handoff-sidebar-badge" *ngIf="handoffAlerts.length > 0">{{ handoffAlerts.length }} alerta{{ handoffAlerts.length > 1 ? 's' : '' }}</span>
       </div>
     </div>
 
@@ -143,6 +144,47 @@
     <div class="notice-toast" *ngIf="noticeVisible">
       <span class="notice-check">✓</span>
       <span>{{ noticeMsg }}</span>
+    </div>
+
+    <!-- ALERTAS DE HANDOFF HUMANO EN TIEMPO REAL (SSE) -->
+    <div class="handoff-alerts-stack" *ngIf="handoffAlerts.length > 0">
+      <div class="handoff-alert-banner" *ngFor="let alert of handoffAlerts">
+        <div class="handoff-alert-main">
+          <div class="handoff-alert-top">
+            <span class="handoff-pill">ATENCIÓN HUMANA REQUERIDA</span>
+            <span class="handoff-channel">{{ alert.channel }}</span>
+            <span class="handoff-reason">{{ alert.reason }}</span>
+          </div>
+          <p class="handoff-customer">
+            <strong>{{ alert.customerName }}</strong> · {{ alert.customerPhone }}
+            <span *ngIf="alert.summary"> — {{ alert.summary }}</span>
+          </p>
+          <div class="handoff-messages" *ngIf="alert.recentMessages && alert.recentMessages.length > 0">
+            <span *ngFor="let msg of alert.recentMessages" class="handoff-msg-chip">"{{ msg }}"</span>
+          </div>
+        </div>
+        <div class="handoff-alert-actions">
+          <a *ngIf="alert.whatsappDirectLink"
+             [href]="alert.whatsappDirectLink"
+             target="_blank"
+             rel="noopener noreferrer"
+             class="btn-handoff-wa">
+            Abrir WhatsApp
+          </a>
+          <button type="button"
+                  (click)="resumeBotFromAlert(alert)"
+                  [disabled]="resumingSessionId === alert.sessionId"
+                  class="btn-handoff-resume">
+            {{ resumingSessionId === alert.sessionId ? 'Devolviendo...' : 'Devolver control al bot' }}
+          </button>
+          <button type="button"
+                  (click)="dismissHandoffAlert(alert.sessionId)"
+                  class="btn-handoff-dismiss"
+                  title="Descartar alerta">
+            ×
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- SECTIONS -->

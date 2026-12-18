@@ -26,6 +26,12 @@ public class WhatsAppConfigEntity {
     @Column(name = "app_secret", length = 100)
     private String appSecret;
 
+    @Column(name = "sales_alert_phone", length = 30)
+    private String salesAlertPhone;
+
+    @Column(name = "handoff_alert_enabled", nullable = false)
+    private Boolean handoffAlertEnabled = true;
+
     @Column(name = "created_at")
     private OffsetDateTime createdAt;
 
@@ -46,6 +52,10 @@ public class WhatsAppConfigEntity {
     public void setVerifyToken(String verifyToken) { this.verifyToken = verifyToken; }
     public String getAppSecret() { return appSecret; }
     public void setAppSecret(String appSecret) { this.appSecret = appSecret; }
+    public String getSalesAlertPhone() { return salesAlertPhone; }
+    public void setSalesAlertPhone(String salesAlertPhone) { this.salesAlertPhone = salesAlertPhone; }
+    public Boolean getHandoffAlertEnabled() { return handoffAlertEnabled; }
+    public void setHandoffAlertEnabled(Boolean handoffAlertEnabled) { this.handoffAlertEnabled = handoffAlertEnabled; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
 }

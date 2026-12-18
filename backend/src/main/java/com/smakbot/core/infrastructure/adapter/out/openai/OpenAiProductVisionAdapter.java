@@ -3,8 +3,11 @@ package com.smakbot.core.infrastructure.adapter.out.openai;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smakbot.core.domain.ports.out.ProductVisionPort;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -16,6 +19,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Adaptador de visión multimodal basado en OpenAI GPT-4o-mini.
@@ -25,22 +29,50 @@ import java.util.Map;
 public class OpenAiProductVisionAdapter implements ProductVisionPort {
 
     private static final Logger log = LoggerFactory.getLogger(OpenAiProductVisionAdapter.class);
+    private static final String DEFAULT_TENANT_TAG = "unknown";
 
     private final String openAiApiKey;
     private final String openAiModel;
     private final String openAiBaseUrl;
     private final ObjectMapper objectMapper;
     private final RestClient restClient;
+    private final MeterRegistry meterRegistry;
 
+    public OpenAiProductVisionAdapter(
+            String openAiApiKey,
+            String openAiModel,
+            String openAiBaseUrl,
+            ObjectMapper objectMapper) {
+        this(openAiApiKey, openAiModel, openAiBaseUrl, objectMapper, (MeterRegistry) null);
+    }
+
+    @Autowired
     public OpenAiProductVisionAdapter(
             @Value("${smakbot.openai.api-key:}") String openAiApiKey,
             @Value("${smakbot.openai.model:gpt-4o-mini}") String openAiModel,
             @Value("${smakbot.openai.base-url:https://api.openai.com/v1}") String openAiBaseUrl,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            ObjectProvider<MeterRegistry> meterRegistryProvider) {
+        this(
+                openAiApiKey,
+                openAiModel,
+                openAiBaseUrl,
+                objectMapper,
+                meterRegistryProvider != null ? meterRegistryProvider.getIfAvailable() : null
+        );
+    }
+
+    public OpenAiProductVisionAdapter(
+            String openAiApiKey,
+            String openAiModel,
+            String openAiBaseUrl,
+            ObjectMapper objectMapper,
+            MeterRegistry meterRegistry) {
         this.openAiApiKey = openAiApiKey != null ? openAiApiKey.trim() : "";
         this.openAiModel = (openAiModel != null && !openAiModel.isBlank()) ? openAiModel.trim() : "gpt-4o-mini";
         this.openAiBaseUrl = (openAiBaseUrl != null && !openAiBaseUrl.isBlank()) ? openAiBaseUrl.trim() : "https://api.openai.com/v1";
         this.objectMapper = objectMapper;
+        this.meterRegistry = meterRegistry;
 
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(8000);
@@ -55,16 +87,22 @@ public class OpenAiProductVisionAdapter implements ProductVisionPort {
     }
 
     @Override
-    public ProductVisionResult analyzeImage(byte[] imageBytes, String mimeType, String caption) {
+    public ProductVisionResult analyzeImage(String tenantId, byte[] imageBytes, String mimeType, String caption) {
+        String safeTenant = (tenantId != null && !tenantId.isBlank()) ? tenantId.trim() : DEFAULT_TENANT_TAG;
         if (imageBytes == null || imageBytes.length == 0) {
-            log.warn("Bytes de imagen vacíos en análisis visual de producto.");
+            log.warn("Bytes de imagen vacíos en análisis visual de producto para tenant [{}].", safeTenant);
             return new ProductVisionResult(null, null, null, caption);
         }
 
         if (!isConfigured()) {
-            log.warn("OPENAI_API_KEY no configurada; omitiendo análisis visual multimodal de producto.");
+            log.warn("OPENAI_API_KEY no configurada; omitiendo análisis visual multimodal para tenant [{}].", safeTenant);
             return new ProductVisionResult(null, null, null, caption);
         }
+
+        long startNanos = System.nanoTime();
+        long promptTokens = 0;
+        long completionTokens = 0;
+        long totalTokens = 0;
 
         try {
             String effectiveMime = (mimeType != null && !mimeType.isBlank()) ? mimeType : "image/jpeg";
@@ -114,6 +152,13 @@ public class OpenAiProductVisionAdapter implements ProductVisionPort {
                     .retrieve()
                     .body(JsonNode.class);
 
+            if (responseNode != null && responseNode.has("usage")) {
+                JsonNode usage = responseNode.get("usage");
+                promptTokens = usage.path("prompt_tokens").asLong(0);
+                completionTokens = usage.path("completion_tokens").asLong(0);
+                totalTokens = usage.path("total_tokens").asLong(0);
+            }
+
             if (responseNode != null && responseNode.has("choices") && !responseNode.get("choices").isEmpty()) {
                 String contentJson = responseNode.get("choices").get(0).path("message").path("content").asText("");
                 if (!contentJson.isBlank()) {
@@ -148,19 +193,57 @@ public class OpenAiProductVisionAdapter implements ProductVisionPort {
                         }
                     }
 
-                    log.info("Visión GPT-4o-mini completada -> Tipo: [{}], SKU: [{}], Producto: [{}], Precio: [{}], Resumen: [{}]",
-                            imageType, sku, productName, detectedPrice, summary);
+                    long latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+                    recordVisionTelemetry(safeTenant, promptTokens, completionTokens, totalTokens, latencyMs);
+
+                    log.info("Visión GPT completada [tenant={}] -> Tipo: [{}], SKU: [{}], Producto: [{}], Precio: [{}], Resumen: [{}]",
+                            safeTenant, imageType, sku, productName, detectedPrice, summary);
 
                     return new ProductVisionResult(sku, productName, detectedPrice, summary, imageType);
                 }
             }
 
-            log.warn("Respuesta vacía o inesperada de OpenAI Vision para imagen.");
+            long latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+            recordVisionErrorMetric(safeTenant);
+            recordVisionTelemetry(safeTenant, promptTokens, completionTokens, totalTokens, latencyMs);
+            log.warn("Respuesta vacía o inesperada de OpenAI Vision para imagen [tenant={}].", safeTenant);
         } catch (Exception ex) {
-            log.error("Error al procesar análisis visual con OpenAI GPT-4o-mini: {}", ex.getMessage(), ex);
+            long latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+            recordVisionErrorMetric(safeTenant);
+            recordVisionTelemetry(safeTenant, promptTokens, completionTokens, totalTokens, latencyMs);
+            log.error("Error al procesar análisis visual con OpenAI ({}) [tenant={}]: {}", openAiModel, safeTenant, ex.getMessage(), ex);
         }
 
         return new ProductVisionResult(null, null, null, caption);
+    }
+
+    private void recordVisionTelemetry(String tenantId, long promptTokens, long completionTokens, long totalTokens, long latencyMs) {
+        log.info("openai_vision tenantId={} sessionId=vision model={} toolCallsCount=0 promptTokens={} completionTokens={} totalTokens={} latencyMs={}",
+                tenantId, openAiModel, promptTokens, completionTokens, totalTokens, latencyMs);
+
+        if (meterRegistry != null) {
+            meterRegistry.timer("smakbot.ai.latency", "tenantId", tenantId, "model", openAiModel, "operation", "vision")
+                    .record(latencyMs, TimeUnit.MILLISECONDS);
+            if (promptTokens > 0) {
+                meterRegistry.counter("smakbot.ai.tokens", "tenantId", tenantId, "model", openAiModel, "type", "prompt")
+                        .increment(promptTokens);
+            }
+            if (completionTokens > 0) {
+                meterRegistry.counter("smakbot.ai.tokens", "tenantId", tenantId, "model", openAiModel, "type", "completion")
+                        .increment(completionTokens);
+            }
+            if (totalTokens > 0) {
+                meterRegistry.counter("smakbot.ai.tokens", "tenantId", tenantId, "model", openAiModel, "type", "total")
+                        .increment(totalTokens);
+            }
+        }
+    }
+
+    private void recordVisionErrorMetric(String tenantId) {
+        if (meterRegistry != null) {
+            meterRegistry.counter("smakbot.ai.errors", "tenantId", tenantId, "model", openAiModel, "operation", "vision")
+                    .increment();
+        }
     }
 }
 
