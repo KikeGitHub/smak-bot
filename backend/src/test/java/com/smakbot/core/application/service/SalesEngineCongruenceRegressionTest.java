@@ -428,4 +428,73 @@ class SalesEngineCongruenceRegressionTest {
         assertNull(noVideo.videoUrl());
         assertTrue(noVideo.text().toLowerCase().contains("no contamos con video"));
     }
+
+    @Test
+    @DisplayName("Regla estricta de media: 'Cuanto' sobre anuncio ART0001 NO envía fotos reales ni oferta no pedida; 'mande foto' envía catálogo")
+    void testUnrequestedRealMediaNeverSentAndCatalogIsDefault() {
+        Product art0001 = new Product(
+                UUID.randomUUID(), "smak", "ART0001",
+                "Silla Gamer Smak - Giratoria 360º Reclinable", "Silla gamer ergonómica",
+                new BigDecimal("2499"), new BigDecimal("1899"), 10,
+                "130 x 52 cm", "130 kg", "Negro/Negro, Rosa/Blanco", "Sillas Gamer",
+                List.of("silla gamer", "art0001"),
+                List.of("https://res.cloudinary.com/lealtix-media/image/upload/catalog_0.jpg"),
+                List.of(
+                        "https://res.cloudinary.com/lealtix-media/image/upload/real_art0001_0.jpg",
+                        "https://res.cloudinary.com/lealtix-media/image/upload/real_art0001_1.jpg"
+                ),
+                "https://res.cloudinary.com/lealtix-media/video/upload/video_art0001.mp4",
+                true
+        );
+        when(productRepo.findActiveByTenant("smak")).thenReturn(List.of(art0001));
+        when(productRepo.findFreshBySku("smak", "ART0001")).thenReturn(Optional.of(art0001));
+
+        AiSalesAssistantPort mockAi = mock(AiSalesAssistantPort.class);
+        when(botRuleRepo.findByTenantIdOrderByCreatedAtAsc("smak")).thenReturn(List.of());
+        SalesEngineService engineWithAi = new SalesEngineService(
+                tenantRepo, productRepo, orderRepo, sessionRepo, mockAi, botRuleRepo, null, null, null
+        );
+
+        String cid = "client-strict-media-" + UUID.randomUUID();
+        when(mockAi.generateReply(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new AssistantDecision(
+                                "La Silla Gamer Smak cuesta L.1,899. Está disponible en colores Negro/Negro y Rosa/Blanco. ¿Quieres que te envíe fotos reales y video del producto?",
+                                CheckoutStep.IDLE, "ART0001", true, false, false, false, null, MessageIntent.FAQ_QUESTION
+                        ),
+                        new AssistantDecision(
+                                "Con gusto te comparto la foto de Silla Gamer Smak - Giratoria 360º Reclinable.",
+                                CheckoutStep.IDLE, "ART0001", true, false, false, false, null, MessageIntent.FAQ_QUESTION
+                        ),
+                        new AssistantDecision(
+                                "Con gusto te comparto las fotos reales de Silla Gamer Smak - Giratoria 360º Reclinable.",
+                                CheckoutStep.IDLE, "ART0001", true, false, false, false, null, MessageIntent.FAQ_QUESTION
+                        )
+                );
+
+        // 1. Cliente envía foto de anuncio + "Cuanto" -> NO debe enviar fotos reales ni oferta no pedida
+        BotReply priceReply = engineWithAi.process(new IncomingMessage(
+                "smak", Channel.WHATSAPP, cid,
+                "Quiero el producto con SKU ART0001 (Silla Gamer Smak). Mensaje del cliente: Cuanto", null
+        ));
+        assertTrue(priceReply.images().isEmpty(), "No debe enviar fotos reales ni reenviar anuncio cuando solo preguntó 'Cuanto': " + priceReply.images());
+        assertNull(priceReply.videoUrl(), "No debe enviar video si no lo pidió");
+        assertFalse(priceReply.text().toLowerCase().contains("fotos reales"),
+                "Debe limpiar oferta no solicitada de fotos reales: " + priceReply.text());
+
+        // 2. Cliente pide "Mande foto" (genérico) -> debe enviar foto de CATÁLOGO por defecto
+        BotReply catalogPhotoReply = engineWithAi.process(new IncomingMessage(
+                "smak", Channel.WHATSAPP, cid, "Mande foto", null
+        ));
+        assertEquals(1, catalogPhotoReply.images().size());
+        assertTrue(catalogPhotoReply.images().get(0).contains("catalog_0.jpg"),
+                "Por defecto debe mostrar imagen de catálogo: " + catalogPhotoReply.images());
+
+        // 3. Cliente pide explícitamente "Tienes fotos reales?" -> ahora SÍ envía las 2 fotos reales
+        BotReply realPhotoReply = engineWithAi.process(new IncomingMessage(
+                "smak", Channel.WHATSAPP, cid, "Tienes fotos reales?", null
+        ));
+        assertEquals(2, realPhotoReply.images().size());
+        assertTrue(realPhotoReply.images().get(0).contains("real_art0001_0.jpg"));
+    }
 }

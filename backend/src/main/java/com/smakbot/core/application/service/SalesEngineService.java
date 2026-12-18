@@ -233,7 +233,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
         String expandedNormText = expandWithDbSynonyms(normText, activeRules);
 
         boolean mediaRequestBeforeRules = isRealPhotosQuery(normText) || isVideoQuery(normText)
-                || isRealPhotosFollowUp(normText, session, null) || isRealVideoFollowUp(normText, session, null);
+                || isRealPhotosFollowUp(normText, session) || isRealVideoFollowUp(normText, session);
 
         // 6b. Capa BD-Primero: si coincide con una Pregunta/Regla exacta en BD (bot_rules), responder homologado sin pasar por GPT
         // y si hay checkout activo, continuar sin cortar la captura de nombre/dirección/teléfono.
@@ -284,8 +284,8 @@ public class SalesEngineService implements ProcessMessageUseCase {
         // 8. Sincronizar SKU seleccionado y categoría en la sesión
         boolean preserveProductForMedia = isRealPhotosQuery(normText)
                 || isVideoQuery(normText)
-                || isRealPhotosFollowUp(normText, session, decision.replyText())
-                || isRealVideoFollowUp(normText, session, decision.replyText())
+                || isRealPhotosFollowUp(normText, session)
+                || isRealVideoFollowUp(normText, session)
                 || isPhotoQuery(normText);
         Product selectedProduct;
         if (decision.cancelCheckout() && !preserveProductForMedia
@@ -694,25 +694,17 @@ public class SalesEngineService implements ProcessMessageUseCase {
             selectedProduct = resolveFreshProductFromDb(tenantId, selectedProduct.sku(), selectedProduct);
         }
 
-        // 11. Selección de imágenes de catálogo, fotos reales (máx. 3) y video real (máx. 1)
+        // 11. Selección estricta de imágenes de catálogo (por default), fotos reales y video real (SOLO bajo solicitud del cliente)
         boolean clientAskedForRealVideo = isVideoQuery(normText)
-                || isRealVideoFollowUp(normText, session, replyText);
+                || isRealVideoFollowUp(normText, session);
         boolean clientAskedForRealPhotos = isRealPhotosQuery(normText)
-                || isRealPhotosFollowUp(normText, session, replyText);
+                || isRealPhotosFollowUp(normText, session);
         boolean clientAskedForPhotos = isPhotoQuery(normText);
         boolean botMentionsSendingPhoto = containsPhotoSendPhrase(replyText);
 
-        // Si el propio LLM respondió ofreciendo/compartiendo fotos reales (p. ej. tras follow-up), activar flujo de fotos reales
-        if (!clientAskedForRealPhotos && !clientAskedForRealVideo && selectedProduct != null) {
-            String lowerPre = replyText.toLowerCase();
-            boolean replyClaimsRealPhotos = (lowerPre.contains("fotos reales") || lowerPre.contains("foto real")
-                    || lowerPre.contains("imagenes reales") || lowerPre.contains("imágenes reales"))
-                    && !lowerPre.contains("no contamos con fotos reales")
-                    && !lowerPre.contains("no tenemos fotos reales")
-                    && !lowerPre.contains("no hay fotos reales");
-            if (replyClaimsRealPhotos && (decision.sendProductPhotos() || clientAskedForPhotos || isMediaFollowUpAck(normText))) {
-                clientAskedForRealPhotos = true;
-            }
+        // Limpiar ofertas proactivas no solicitadas de fotos reales o video cuando el cliente no las pidió
+        if (!clientAskedForRealPhotos && !clientAskedForRealVideo && replyText != null) {
+            replyText = stripUnsolicitedRealMediaOffer(replyText);
         }
 
         boolean hasCatalogImages = selectedProduct != null && selectedProduct.images() != null && !selectedProduct.images().isEmpty();
@@ -836,9 +828,12 @@ public class SalesEngineService implements ProcessMessageUseCase {
 
             if (hasCatalogImages) {
                 boolean userAskedMorePhotos = isMorePhotosQuery(normText);
+                boolean clientSentProductAdImage = rawText.startsWith("Quiero el producto con SKU ")
+                        || (rawText.startsWith("Quiero comprar ") && rawText.contains("Mensaje del cliente:"));
                 if (decision.sendAllPhotos() || userAskedMorePhotos) {
                     imagesToSend = selectedProduct.firstImages(5);
-                } else if (decision.sendProductPhotos() || clientAskedForPhotos || botMentionsSendingPhoto) {
+                } else if (clientAskedForPhotos || botMentionsSendingPhoto
+                        || (decision.sendProductPhotos() && !clientSentProductAdImage)) {
                     imagesToSend = selectedProduct.firstImages(1);
                 }
             }
@@ -2590,7 +2585,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
         return "";
     }
 
-    private boolean isRealPhotosFollowUp(String norm, ChatSession session, String currentReply) {
+    private boolean isRealPhotosFollowUp(String norm, ChatSession session) {
         if (norm == null || norm.isBlank()) return false;
         String lastBotNorm = findLastAssistantNormalizedTurn(session);
         boolean botAskedOrMentionedPhotos = containsAny(lastBotNorm, "foto", "fotos", "imagen", "imagenes", "real");
@@ -2603,37 +2598,23 @@ public class SalesEngineService implements ProcessMessageUseCase {
         if (insistsOnReal) {
             return true;
         }
-        if (lastBotOfferedRealPhotos && isMediaFollowUpAck(norm)) {
-            return true;
-        }
-        if (currentReply != null && !currentReply.isBlank()) {
-            String replyNorm = normalizeCommand(currentReply);
-            boolean currentMentionsReal = containsAny(replyNorm, "fotos reales", "foto real", "imagenes reales", "imagen real")
-                    && !containsAny(replyNorm, "no contamos con fotos reales", "no tenemos fotos reales", "no hay fotos reales");
-            if (currentMentionsReal && isMediaFollowUpAck(norm)) {
-                return true;
-            }
-        }
-        return false;
+        return lastBotOfferedRealPhotos && isMediaFollowUpAck(norm);
     }
 
-    private boolean isRealVideoFollowUp(String norm, ChatSession session, String currentReply) {
+    private boolean isRealVideoFollowUp(String norm, ChatSession session) {
         if (norm == null || norm.isBlank()) return false;
         String lastBotNorm = findLastAssistantNormalizedTurn(session);
         boolean lastBotOfferedVideo = lastBotNorm.contains("video")
                 && !containsAny(lastBotNorm, "no contamos con video", "no tenemos video", "no hay video");
-        if (lastBotOfferedVideo && isMediaFollowUpAck(norm)) {
-            return true;
-        }
-        if (currentReply != null && !currentReply.isBlank()) {
-            String replyNorm = normalizeCommand(currentReply);
-            boolean currentMentionsVideo = replyNorm.contains("video real")
-                    && !containsAny(replyNorm, "no contamos con video", "no tenemos video", "no hay video");
-            if (currentMentionsVideo && isMediaFollowUpAck(norm)) {
-                return true;
-            }
-        }
-        return false;
+        return lastBotOfferedVideo && isMediaFollowUpAck(norm);
+    }
+
+    private String stripUnsolicitedRealMediaOffer(String text) {
+        String cleaned = text.replaceAll(
+                "(?i)\\s*¿[^¿?\\n]*(?:fotos?\\s+reales?|im[aá]genes?\\s+reales?|video\\s+real|video\\s+del\\s+producto)[^¿?\\n]*\\?",
+                ""
+        ).replaceAll("\\s{2,}", " ").trim();
+        return cleaned.isBlank() ? text : cleaned;
     }
 
     private boolean containsPhotoSendPhrase(String replyText) {

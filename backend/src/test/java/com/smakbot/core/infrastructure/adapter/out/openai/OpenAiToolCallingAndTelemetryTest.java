@@ -253,6 +253,9 @@ class OpenAiToolCallingAndTelemetryTest {
             String systemPrompt = capturedRequests.get(0).path("messages").get(0).path("content").asText();
             assertTrue(systemPrompt.contains("<persona>"));
             assertTrue(systemPrompt.contains("<guardrails>"));
+            assertTrue(systemPrompt.contains("<playbook section=\"venta\">"), "Debe cargar el módulo venta.md");
+            assertFalse(systemPrompt.contains("<playbook section=\"tracking\">"), "No debe cargar tracking.md en consulta de precio");
+            assertFalse(systemPrompt.contains("<playbook section=\"garantias_soporte\">"), "No debe cargar garantias_soporte.md en consulta de precio");
             assertTrue(systemPrompt.contains("<checkout_state>"));
             assertTrue(systemPrompt.contains("<security>"));
             assertFalse(systemPrompt.contains("STUFFED-SKU-999"), "No debe hacer prompt stuffing del catálogo");
