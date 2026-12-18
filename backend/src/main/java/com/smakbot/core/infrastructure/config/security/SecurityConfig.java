@@ -74,7 +74,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/admin/**").authenticated()
                         .anyRequest().authenticated()
                 )
-                .addFilterBefore(chatRateLimitFilter, JwtAuthenticationFilter.class)
+                .addFilterBefore(chatRateLimitFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
