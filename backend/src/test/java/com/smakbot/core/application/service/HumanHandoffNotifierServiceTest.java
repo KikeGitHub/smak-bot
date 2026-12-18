@@ -155,4 +155,13 @@ class HumanHandoffNotifierServiceTest {
         verify(sseBroker, times(1)).publish(eq("smak"), any(HandoffAlertEvent.class));
         verify(notificationSender, times(1)).sendText(eq(smakConfig), eq("50433062631"), anyString());
     }
+
+    @Test
+    @DisplayName("buildCustomerDirectContactSuffix genera enlace wa.me prellenado con producto, cantidad y teléfono del tenant")
+    void testBuildCustomerDirectContactSuffixIncludesDirectWhatsAppLink() {
+        String suffix = notifier.buildCustomerDirectContactSuffix("smak", null, gamerChair, 5, true);
+        assertTrue(suffix.contains("https://wa.me/50433062631?text="), "Debe incluir enlace wa.me directo: " + suffix);
+        assertTrue(suffix.contains("+504 3306-2631"), "Debe incluir teléfono formateado: " + suffix);
+        assertTrue(suffix.contains("especialista de mayoreo"), "Debe mencionar especialista de mayoreo: " + suffix);
+    }
 }

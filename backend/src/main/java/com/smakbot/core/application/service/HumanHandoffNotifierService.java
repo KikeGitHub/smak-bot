@@ -7,6 +7,7 @@ import com.smakbot.core.domain.model.CheckoutDraft;
 import com.smakbot.core.domain.model.ConversationTurn;
 import com.smakbot.core.domain.model.IncomingMessage;
 import com.smakbot.core.domain.model.Product;
+import com.smakbot.core.domain.model.Tenant;
 import com.smakbot.core.domain.model.WhatsAppConfig;
 import com.smakbot.core.domain.ports.out.NotificationSenderPort;
 import com.smakbot.core.domain.ports.out.WhatsAppConfigRepositoryPort;
@@ -20,6 +21,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -140,6 +143,61 @@ public class HumanHandoffNotifierService {
                     safeTenant, sessionId, ex.getMessage());
             return false;
         }
+    }
+
+    /**
+     * Construye el enlace directo de WhatsApp (https://wa.me/{salesAlertPhone}?text=...)
+     * para entregárselo al cliente al escalar a HUMAN, evitando que quede esperando sin contacto.
+     */
+    public String buildCustomerDirectContactSuffix(
+            String tenantId,
+            Tenant tenant,
+            Product product,
+            Integer requestedQuantity,
+            boolean isWholesale) {
+        String rawPhone = null;
+        if (whatsAppConfigRepo != null && tenantId != null && !tenantId.isBlank()) {
+            rawPhone = whatsAppConfigRepo.findByTenantId(tenantId.trim())
+                    .map(WhatsAppConfig::salesAlertPhone)
+                    .filter(s -> s != null && !s.isBlank())
+                    .orElse(null);
+        }
+        if ((rawPhone == null || rawPhone.isBlank()) && tenant != null && tenant.phoneContact() != null && !tenant.phoneContact().isBlank()) {
+            rawPhone = tenant.phoneContact();
+        }
+        if (rawPhone == null || rawPhone.isBlank()) {
+            return "";
+        }
+        String digits = rawPhone.replaceAll("\\D", "");
+        if (digits.length() < 8) {
+            return "";
+        }
+        if (digits.length() == 8) {
+            digits = "504" + digits;
+        }
+        String formattedPhone = formatDisplayPhone(digits);
+        String prefillText;
+        if (isWholesale && product != null) {
+            int qty = (requestedQuantity != null && requestedQuantity > 0) ? requestedQuantity : 5;
+            prefillText = "Hola, quiero cotizar " + qty + " unidades de " + product.name();
+        } else if (product != null) {
+            prefillText = "Hola, necesito asesoría personalizada sobre " + product.name();
+        } else {
+            prefillText = "Hola, necesito atención personalizada con un asesor";
+        }
+        String encodedText = URLEncoder.encode(prefillText, StandardCharsets.UTF_8).replace("+", "%20");
+        String waLink = "https://wa.me/" + digits + "?text=" + encodedText;
+        String roleLabel = isWholesale ? "especialista de mayoreo" : "asesor comercial";
+        return "\n\nYa enviamos tu solicitud a nuestro " + roleLabel
+                + ". También puedes escribirle directamente aquí: " + waLink
+                + " (teléfono " + formattedPhone + ").";
+    }
+
+    private String formatDisplayPhone(String digits) {
+        if (digits.length() == 11 && digits.startsWith("504")) {
+            return "+504 " + digits.substring(3, 7) + "-" + digits.substring(7);
+        }
+        return "+" + digits;
     }
 
     /**

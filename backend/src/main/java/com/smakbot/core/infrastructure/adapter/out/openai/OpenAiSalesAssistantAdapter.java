@@ -562,7 +562,7 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                    - PROHIBIDO usar "Fíjate que" y PROHIBIDO usar "cancelas" o "cancelar" para pagos (usa "pagas al recibir", "pago contra entrega" o "pagas en efectivo").
                    - Negaciones claras: si no trabajamos con algo (ej. Forza), inicia directo con "No..." seguido de la alternativa real de `get_policy_rule`.
                    - Categoría estricta: si pide otros modelos de un tipo (ej. sillas), busca esa categoría en `search_catalog` sin mezclar artículos distintos y pon `cancelCheckout = true`, `nextStep = "IDLE"`, `selectedSku = null`.
-                   - Mayoreo: productos SET pasan a "especialista de mayoreo" (`nextStep = "HUMAN"`) desde 2 unidades; productos individuales tienen precio fijo de 1 a 4 piezas y pasan a "especialista de mayoreo" desde 5 piezas. PROHIBIDO decir "asesor humano".
+                   - Mayoreo: productos SET pasan a "especialista de mayoreo" (`nextStep = "HUMAN"`) desde 2 unidades; productos individuales tienen precio fijo de 1 a 4 piezas y pasan a "especialista de mayoreo" desde 5 piezas. PROHIBIDO decir "asesor humano" y PROHIBIDO preguntar "¿Quieres que te conecte?" al escalar a `HUMAN`; confirma directamente el traslado en 1 solo mensaje.
                    - Fotos reales / video: si pide fotos reales o video, verifica en `get_product_details`. Si hay fotos reales, confirma y pon `sendProductPhotos = true` + `selectedSku`. Si hay 0, aclara con transparencia sin prometer.
                    - Garantía por piezas dañadas/faltantes o armado: direcciona con Moisés al +504 3306-2631 (https://wa.me/50433062631).
 

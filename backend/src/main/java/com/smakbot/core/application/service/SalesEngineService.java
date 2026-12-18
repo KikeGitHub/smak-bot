@@ -192,14 +192,19 @@ public class SalesEngineService implements ProcessMessageUseCase {
         // 5b. Manejo determinista del botón "Modificar" / edición de datos desde CONFIRM sin perder el borrador
         Optional<BotReply> modifyReply = tryHandleOrderModification(tenantId, session, prevStep, catalog, rawText, normText, effectiveLocation);
         if (modifyReply.isPresent()) {
-            session.addTurn("user", rawText);
-            session.addTurn("assistant", modifyReply.get().text());
-            sessionRepo.save(session);
-            if (modifyReply.get().step() == CheckoutStep.HUMAN) {
+            BotReply mod = modifyReply.get();
+            String modText = mod.text();
+            if (mod.step() == CheckoutStep.HUMAN) {
+                Integer qty = extractFirstPositiveInt(rawText);
                 triggerHandoffNotification(tenantId, effectiveMsg, session, initialDraftSnapshot,
-                        modifyReply.get().product(), "Mayoreo (>= 5 piezas / >= 2 sets)", extractFirstPositiveInt(rawText));
+                        mod.product(), "Mayoreo (>= 5 piezas / >= 2 sets)", qty);
+                modText = appendHandoffContactIfMissing(modText, tenantId, tenant, mod.product(), qty, true);
+                mod = BotReply.text(modText).product(mod.product()).human(true).build(CheckoutStep.HUMAN);
             }
-            return modifyReply.get();
+            session.addTurn("user", rawText);
+            session.addTurn("assistant", modText);
+            sessionRepo.save(session);
+            return mod;
         }
 
         // 6. Cargar reglas, sinónimos, campañas y órdenes reales DEL CLIENTE desde BD PostgreSQL
@@ -250,14 +255,19 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 tenant, session, prevStep, catalog, rawText, normText, expandedNormText
         );
         if (pureQtyReply.isPresent()) {
-            session.addTurn("user", rawText);
-            session.addTurn("assistant", pureQtyReply.get().text());
-            sessionRepo.save(session);
-            if (pureQtyReply.get().step() == CheckoutStep.HUMAN) {
+            BotReply qtyReply = pureQtyReply.get();
+            String qtyText = qtyReply.text();
+            if (qtyReply.step() == CheckoutStep.HUMAN) {
+                Integer qty = extractFirstPositiveInt(rawText);
                 triggerHandoffNotification(tenantId, effectiveMsg, session, initialDraftSnapshot,
-                        pureQtyReply.get().product(), "Mayoreo (>= 5 piezas / >= 2 sets)", extractFirstPositiveInt(rawText));
+                        qtyReply.product(), "Mayoreo (>= 5 piezas / >= 2 sets)", qty);
+                qtyText = appendHandoffContactIfMissing(qtyText, tenantId, tenant, qtyReply.product(), qty, true);
+                qtyReply = BotReply.text(qtyText).product(qtyReply.product()).human(true).build(CheckoutStep.HUMAN);
             }
-            return pureQtyReply.get();
+            session.addTurn("user", rawText);
+            session.addTurn("assistant", qtyText);
+            sessionRepo.save(session);
+            return qtyReply;
         }
 
         // 7. Si no hubo match determinista en BD, invocar GPT (gpt-4.1-mini) para respuesta coherente grounded en BD
@@ -350,7 +360,11 @@ public class SalesEngineService implements ProcessMessageUseCase {
                         + "¿Deseas ordenar? Por favor compárteme tu nombre completo (nombre y apellido) para apartar tu pedido:";
             } else {
                 session.handoverToHuman();
-                if (selectedProduct != null && (replyText.isBlank() || replyText.toLowerCase().contains("límite") || replyText.toLowerCase().contains("limite"))) {
+                if (!isExplicitHuman && selectedProduct != null
+                        && (replyText.isBlank()
+                                || replyText.contains("?")
+                                || replyText.toLowerCase().contains("límite")
+                                || replyText.toLowerCase().contains("limite"))) {
                     int qty = candidateQty >= handoverLimit ? candidateQty : handoverLimit;
                     replyText = HondurasDeliveryPolicy.buildHumanHandoverForQuantityReply(selectedProduct, qty);
                 }
@@ -830,14 +844,6 @@ public class SalesEngineService implements ProcessMessageUseCase {
             }
         }
 
-        // 13. Registrar turno en historial conversacional (16 turnos) ya con el texto definitivo de multimedia
-        String userTurnText = !rawText.isBlank()
-                ? rawText
-                : (effectiveLocation != null ? "[Ubicación GPS: " + effectiveLocation.resolvedAddress() + "]" : "");
-        session.addTurn("user", userTurnText);
-        session.addTurn("assistant", replyText);
-        sessionRepo.save(session);
-
         if (nextStep == CheckoutStep.HUMAN || session.isHuman()) {
             boolean isExplicitHuman = containsAny(normText, "asesor", "asesora", "humano", "humana",
                     "hablar con alguien", "con una persona", "persona real", "operador");
@@ -849,7 +855,16 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     : extractFirstPositiveInt(rawText);
             triggerHandoffNotification(tenantId, effectiveMsg, session, initialDraftSnapshot,
                     selectedProduct, handoffReason, reqQty);
+            replyText = appendHandoffContactIfMissing(replyText, tenantId, tenant, selectedProduct, reqQty, !isExplicitHuman);
         }
+
+        // 13. Registrar turno en historial conversacional (16 turnos) ya con el texto definitivo de multimedia y handoff
+        String userTurnText = !rawText.isBlank()
+                ? rawText
+                : (effectiveLocation != null ? "[Ubicación GPS: " + effectiveLocation.resolvedAddress() + "]" : "");
+        session.addTurn("user", userTurnText);
+        session.addTurn("assistant", replyText);
+        sessionRepo.save(session);
 
         return BotReply.text(replyText)
                 .product(selectedProduct)
@@ -860,6 +875,21 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 .location(effectiveLocation)
                 .human(session.isHuman())
                 .build(nextStep);
+    }
+
+    private String appendHandoffContactIfMissing(
+            String currentReply,
+            String tenantId,
+            Tenant tenant,
+            Product product,
+            Integer requestedQty,
+            boolean isWholesale) {
+        if (humanHandoffNotifier == null || currentReply == null || currentReply.contains("wa.me/")) {
+            return currentReply;
+        }
+        String suffix = humanHandoffNotifier.buildCustomerDirectContactSuffix(
+                tenantId, tenant, product, requestedQty, isWholesale);
+        return suffix.isBlank() ? currentReply : currentReply.trim() + suffix;
     }
 
     private void triggerHandoffNotification(
