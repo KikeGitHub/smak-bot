@@ -29,12 +29,15 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final ChatRateLimitFilter chatRateLimitFilter;
     private final String adminOrigins;
 
     public SecurityConfig(
             JwtAuthenticationFilter jwtAuthenticationFilter,
+            ChatRateLimitFilter chatRateLimitFilter,
             @Value("${smakbot.cors.admin-origins:*}") String adminOrigins) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.chatRateLimitFilter = chatRateLimitFilter;
         this.adminOrigins = adminOrigins;
     }
 
@@ -63,14 +66,15 @@ public class SecurityConfig {
                         // Healthcheck público; resto de Actuator protegido a SUPER_ADMIN
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers("/actuator/**").hasRole("SUPER_ADMIN")
-                        // Documentación OpenAPI / Swagger
-                        .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
+                        // Documentación OpenAPI / Swagger: restringida exclusivamente a Super Admin
+                        .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").hasRole("SUPER_ADMIN")
                         // Consola Super Admin: exclusiva para ROLE_SUPER_ADMIN
                         .requestMatchers("/api/v1/admin/super/**").hasRole("SUPER_ADMIN")
                         // Panel administrativo general: cualquier usuario autenticado (aislado por TenantSecurityContext)
                         .requestMatchers("/api/v1/admin/**").authenticated()
                         .anyRequest().authenticated()
                 )
+                .addFilterBefore(chatRateLimitFilter, JwtAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();

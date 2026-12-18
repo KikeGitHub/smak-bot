@@ -1,6 +1,8 @@
 package com.smakbot.core.infrastructure.adapter.in.web.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 /**
  * Payload de mensaje entrante desde el Widget Web.
@@ -10,7 +12,11 @@ public class ChatMessageRequest {
 
     private String tenantId;
     private String sessionId;
+
+    @NotBlank(message = "El mensaje no puede estar vacío")
+    @Size(max = 600, message = "El mensaje no puede superar los 600 caracteres")
     private String message;
+
     private LocationPayload location;
 
     public ChatMessageRequest() {

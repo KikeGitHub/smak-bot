@@ -1,5 +1,7 @@
 package com.smakbot.core.infrastructure.adapter.in.web;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smakbot.core.domain.model.BotReply;
 import com.smakbot.core.domain.model.Channel;
 import com.smakbot.core.domain.model.GeoLocation;
@@ -14,6 +16,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -21,10 +24,17 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.Locale;
 import java.util.Optional;
 
 @RestController
@@ -41,9 +51,13 @@ public class WhatsAppWebhookController {
     private final com.smakbot.core.domain.ports.out.TextToSpeechPort textToSpeechPort;
     private final ProductVisionPort productVisionPort;
     private final com.smakbot.core.infrastructure.service.redis.WhatsAppIdempotencyService idempotencyService;
+    private final ObjectMapper objectMapper;
     private final String carouselTemplateName;
     private final String carouselTemplateLang;
+    private final String configuredVerifyToken;
+    private final String configuredAppSecret;
 
+    @Autowired
     public WhatsAppWebhookController(WhatsAppConfigRepositoryPort configRepositoryPort,
                                      ProcessMessageUseCase processMessageUseCase,
                                      NotificationSenderPort notificationSenderPort,
@@ -51,8 +65,11 @@ public class WhatsAppWebhookController {
                                      com.smakbot.core.domain.ports.out.TextToSpeechPort textToSpeechPort,
                                      ProductVisionPort productVisionPort,
                                      com.smakbot.core.infrastructure.service.redis.WhatsAppIdempotencyService idempotencyService,
+                                     ObjectMapper objectMapper,
                                      @Value("${smakbot.meta.carousel-template-name:}") String carouselTemplateName,
-                                     @Value("${smakbot.meta.carousel-template-lang:es}") String carouselTemplateLang) {
+                                     @Value("${smakbot.meta.carousel-template-lang:es}") String carouselTemplateLang,
+                                     @Value("${smakbot.meta.verify-token:}") String configuredVerifyToken,
+                                     @Value("${smakbot.meta.app-secret:}") String configuredAppSecret) {
         this.configRepositoryPort = configRepositoryPort;
         this.processMessageUseCase = processMessageUseCase;
         this.notificationSenderPort = notificationSenderPort;
@@ -60,8 +77,11 @@ public class WhatsAppWebhookController {
         this.textToSpeechPort = textToSpeechPort;
         this.productVisionPort = productVisionPort;
         this.idempotencyService = idempotencyService;
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
         this.carouselTemplateName = carouselTemplateName != null ? carouselTemplateName.trim() : "";
         this.carouselTemplateLang = (carouselTemplateLang != null && !carouselTemplateLang.isBlank()) ? carouselTemplateLang.trim() : "es";
+        this.configuredVerifyToken = configuredVerifyToken != null ? configuredVerifyToken.trim() : "";
+        this.configuredAppSecret = configuredAppSecret != null ? configuredAppSecret.trim() : "";
     }
 
     @GetMapping("/webhook")
@@ -72,29 +92,119 @@ public class WhatsAppWebhookController {
             @RequestParam("hub.verify_token") String token,
             @RequestParam("hub.challenge") String challenge) {
 
-        log.info("Verificación de webhook recibida: mode={}, token={}", mode, token);
+        log.info("Verificación de webhook recibida: mode={}", mode);
 
-        if ("subscribe".equals(mode)) {
-            boolean valid = configRepositoryPort.findByVerifyToken(token).isPresent();
+        if ("subscribe".equals(mode) && token != null && !token.isBlank()) {
+            boolean validFromDb = configRepositoryPort.findByVerifyToken(token).isPresent();
+            boolean validFromEnv = !configuredVerifyToken.isBlank()
+                    && MessageDigest.isEqual(
+                            configuredVerifyToken.getBytes(StandardCharsets.UTF_8),
+                            token.getBytes(StandardCharsets.UTF_8));
 
-            // O token de desarrollo por defecto
-            if (valid || "smakbot_secret_token_2026".equals(token) || "smakbot-verify-dev".equals(token)) {
+            if (validFromDb || validFromEnv) {
                 log.info("Webhook de Meta verificado con éxito");
                 return ResponseEntity.ok(challenge);
             }
         }
 
-        log.warn("Verificación de webhook de Meta fallida. Token no coincide: {}", token);
+        log.warn("Verificación de webhook de Meta fallida. Token inválido o no coincide.");
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Verification token mismatch");
     }
 
     @PostMapping("/webhook")
     @Operation(summary = "Recepción de eventos de WhatsApp",
-               description = "Recibe mensajes entrantes, confirmaciones y ubicaciones GPS desde Meta Cloud API")
-    public ResponseEntity<String> receiveWebhook(@RequestBody WhatsAppWebhookPayload payload) {
-        // Responder HTTP 200 inmediatamente a Meta para cumplir con el SLA de < 3000ms
-        processIncomingPayloadAsync(payload);
-        return ResponseEntity.ok("EVENT_RECEIVED");
+               description = "Recibe mensajes entrantes, confirmaciones y ubicaciones GPS desde Meta Cloud API validando firma X-Hub-Signature-256")
+    public ResponseEntity<String> receiveWebhook(
+            @RequestBody(required = false) String rawPayload,
+            @RequestHeader(value = "X-Hub-Signature-256", required = false) String signatureHeader) {
+        if (rawPayload == null || rawPayload.isBlank()) {
+            log.warn("Webhook POST de WhatsApp rechazado: payload vacío.");
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+
+        String phoneNumberId = extractPhoneNumberId(rawPayload);
+        String appSecret = resolveAppSecret(phoneNumberId);
+        if (appSecret == null || appSecret.isBlank()) {
+            log.warn("Webhook POST de WhatsApp rechazado: appSecret no configurado para phone_number_id [{}].", phoneNumberId);
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+
+        if (!isValidHmacSha256Signature(rawPayload, signatureHeader, appSecret)) {
+            log.warn("Webhook POST de WhatsApp rechazado: firma X-Hub-Signature-256 ausente o inválida para phone_number_id [{}].", phoneNumberId);
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+
+        try {
+            WhatsAppWebhookPayload payload = objectMapper.readValue(rawPayload, WhatsAppWebhookPayload.class);
+            // Responder HTTP 200 inmediatamente a Meta para cumplir con el SLA de < 3000ms
+            processIncomingPayloadAsync(payload);
+            return ResponseEntity.ok("EVENT_RECEIVED");
+        } catch (Exception ex) {
+            log.warn("Webhook POST de WhatsApp inválido tras validar firma: {}", ex.getMessage());
+            return ResponseEntity.badRequest().body("Invalid webhook payload");
+        }
+    }
+
+    private String resolveAppSecret(String phoneNumberId) {
+        Optional<WhatsAppConfig> configOpt = (phoneNumberId != null && !phoneNumberId.isBlank())
+                ? configRepositoryPort.findByPhoneNumberId(phoneNumberId)
+                : Optional.empty();
+        if (configOpt.isEmpty()) {
+            configOpt = configRepositoryPort.findByTenantId("smak");
+        }
+        String secretFromDb = configOpt.map(WhatsAppConfig::appSecret)
+                .filter(s -> s != null && !s.isBlank())
+                .map(String::trim)
+                .orElse(null);
+        if (secretFromDb != null) {
+            return secretFromDb;
+        }
+        return !configuredAppSecret.isBlank() ? configuredAppSecret : null;
+    }
+
+    private String extractPhoneNumberId(String rawPayload) {
+        try {
+            JsonNode root = objectMapper.readTree(rawPayload);
+            JsonNode entries = root.path("entry");
+            if (entries.isArray()) {
+                for (JsonNode entry : entries) {
+                    JsonNode changes = entry.path("changes");
+                    if (changes.isArray()) {
+                        for (JsonNode change : changes) {
+                            String id = change.path("value").path("metadata").path("phone_number_id").asText("");
+                            if (!id.isBlank()) {
+                                return id.trim();
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    static boolean isValidHmacSha256Signature(String rawPayload, String signatureHeader, String appSecret) {
+        if (rawPayload == null || signatureHeader == null || appSecret == null || appSecret.isBlank()) {
+            return false;
+        }
+        String normalizedHeader = signatureHeader.trim().toLowerCase(Locale.ROOT);
+        if (!normalizedHeader.startsWith("sha256=")) {
+            return false;
+        }
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            SecretKeySpec secretKey = new SecretKeySpec(appSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+            mac.init(secretKey);
+            byte[] digest = mac.doFinal(rawPayload.getBytes(StandardCharsets.UTF_8));
+            String expected = "sha256=" + HexFormat.of().formatHex(digest);
+            return MessageDigest.isEqual(
+                    expected.getBytes(StandardCharsets.UTF_8),
+                    normalizedHeader.getBytes(StandardCharsets.UTF_8)
+            );
+        } catch (Exception ex) {
+            return false;
+        }
     }
 
     @Async("whatsappTaskExecutor")

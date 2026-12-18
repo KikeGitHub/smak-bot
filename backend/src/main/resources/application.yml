@@ -43,6 +43,9 @@ smakbot:
   security:
     login-max-attempts: ${LOGIN_MAX_ATTEMPTS:5}
     login-window-minutes: ${LOGIN_WINDOW_MINUTES:15}
+    chat-message-max-per-minute: ${CHAT_RL_MESSAGE_MAX:20}
+    chat-tracking-max-per-minute: ${CHAT_RL_TRACKING_MAX:15}
+    chat-rate-limit-window-seconds: ${CHAT_RL_WINDOW_SECONDS:60}
   cors:
     # Orígenes permitidos para el panel administrativo (el widget /api/v1/chat/** acepta cualquier origen)
     admin-origins: ${ADMIN_ORIGINS:http://localhost:4200}
@@ -54,6 +57,7 @@ smakbot:
     waba-id: ${META_WABA_ID:}
     access-token: ${META_ACCESS_TOKEN:}
     verify-token: ${META_VERIFY_TOKEN:}
+    app-secret: ${META_APP_SECRET:}
     carousel-template-name: ${META_CAROUSEL_TEMPLATE_NAME:}
     carousel-template-lang: ${META_CAROUSEL_TEMPLATE_LANG:es}
   async:
@@ -104,3 +108,13 @@ spring:
       on-profile: dev
   flyway:
     locations: classpath:db/migration,classpath:db/dev
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

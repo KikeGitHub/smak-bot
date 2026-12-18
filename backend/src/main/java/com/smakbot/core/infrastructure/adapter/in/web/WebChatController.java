@@ -17,6 +17,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -57,7 +58,7 @@ public class WebChatController {
             @RequestHeader(value = "X-Tenant-ID", defaultValue = "tenant-hn-muebles") String tenantId,
             @Parameter(description = "Identificador persistente de la sesión del visitante")
             @RequestHeader(value = "X-Session-ID", required = false) String sessionId,
-            @RequestBody ChatMessageRequest request,
+            @Valid @RequestBody ChatMessageRequest request,
             HttpServletRequest httpRequest) {
 
         String effectiveTenantId = (request.getTenantId() != null && !request.getTenantId().isBlank())

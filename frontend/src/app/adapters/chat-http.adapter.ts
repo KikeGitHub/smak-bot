@@ -1,6 +1,6 @@
 import { Inject, Injectable, InjectionToken } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
-import { map, Observable, of } from 'rxjs';
+import { catchError, map, Observable, of, throwError, timeout } from 'rxjs';
 import { ChatWidgetRepositoryPort } from '../ports/chat-widget.repository.port';
 import {
   BotResponseDTO,
@@ -45,6 +45,8 @@ export class ChatHttpAdapter implements ChatWidgetRepositoryPort {
   // ==========================================
   // CHAT WIDGET
   // ==========================================
+  private static readonly CHAT_TIMEOUT_MS = 25000;
+
   sendMessage(tenantId: string, sessionId: string, message: string, location?: LocationPayload): Observable<BotResponseDTO> {
     const headers = this.getHeaders(tenantId, sessionId);
     const body = {
@@ -57,17 +59,35 @@ export class ChatHttpAdapter implements ChatWidgetRepositoryPort {
         address: location.address
       } : null
     };
-    return this.http.post<BotResponseDTO>(`${this.baseUrl}/api/v1/chat/message`, body, { headers });
+    return this.http.post<BotResponseDTO>(`${this.baseUrl}/api/v1/chat/message`, body, { headers }).pipe(
+      timeout(ChatHttpAdapter.CHAT_TIMEOUT_MS),
+      catchError((err) => {
+        console.error('Error o timeout enviando mensaje al chat:', err);
+        return throwError(() => err);
+      })
+    );
   }
 
   trackOrder(tenantId: string, code: string): Observable<OrderDTO> {
     const headers = this.getHeaders(tenantId);
-    return this.http.get<OrderDTO>(`${this.baseUrl}/api/v1/chat/tracking/${encodeURIComponent(code)}`, { headers });
+    return this.http.get<OrderDTO>(`${this.baseUrl}/api/v1/chat/tracking/${encodeURIComponent(code)}`, { headers }).pipe(
+      timeout(ChatHttpAdapter.CHAT_TIMEOUT_MS),
+      catchError((err) => {
+        console.error('Error o timeout consultando rastreo:', err);
+        return throwError(() => err);
+      })
+    );
   }
 
   resetSession(tenantId: string, sessionId: string): Observable<void> {
     const headers = this.getHeaders(tenantId, sessionId);
-    return this.http.post<void>(`${this.baseUrl}/api/v1/chat/reset`, {}, { headers });
+    return this.http.post<void>(`${this.baseUrl}/api/v1/chat/reset`, {}, { headers }).pipe(
+      timeout(ChatHttpAdapter.CHAT_TIMEOUT_MS),
+      catchError((err) => {
+        console.error('Error o timeout reiniciando sesión:', err);
+        return throwError(() => err);
+      })
+    );
   }
 
   // ==========================================
