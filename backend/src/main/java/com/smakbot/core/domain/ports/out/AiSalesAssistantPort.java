@@ -10,10 +10,23 @@ import com.smakbot.core.domain.model.Tenant;
 import java.util.List;
 
 /**
- * Puerto de salida para el motor conversacional de IA (OpenAI gpt-4o-mini).
- * Evalúa el historial de la sesión, el catálogo real, el scope del tenant y el estado del pedido.
+ * Puerto de salida para el motor conversacional de IA (OpenAI gpt-4.1-mini).
+ * Evalúa la intención del mensaje, el historial de la sesión, el catálogo real, el scope del tenant y el estado del pedido.
  */
 public interface AiSalesAssistantPort {
+
+    /**
+     * Clasificación semántica de la intención real del cliente en el turno actual.
+     * Evita interpretar preguntas, reclamos o charla como si fueran datos de entrega o nombre.
+     */
+    enum MessageIntent {
+        PURCHASE_INTENT,
+        PROVIDE_CHECKOUT_DATA,
+        FAQ_QUESTION,
+        COMPLAINT_OR_CLARIFICATION,
+        IDENTITY_OR_CHITCHAT,
+        OUT_OF_SCOPE
+    }
 
     record RuleContext(
             String name,
@@ -51,8 +64,22 @@ public interface AiSalesAssistantPort {
             boolean sendAllPhotos,
             boolean cancelCheckout,
             boolean confirmOrderNow,
-            DraftUpdate draftUpdate
+            DraftUpdate draftUpdate,
+            MessageIntent messageIntent
     ) {
+        public AssistantDecision(
+                String replyText,
+                CheckoutStep nextStep,
+                String selectedSku,
+                boolean sendProductPhotos,
+                boolean sendAllPhotos,
+                boolean cancelCheckout,
+                boolean confirmOrderNow,
+                DraftUpdate draftUpdate
+        ) {
+            this(replyText, nextStep, selectedSku, sendProductPhotos, sendAllPhotos, cancelCheckout, confirmOrderNow, draftUpdate, null);
+        }
+
         public AssistantDecision(
                 String replyText,
                 CheckoutStep nextStep,
@@ -62,7 +89,14 @@ public interface AiSalesAssistantPort {
                 boolean confirmOrderNow,
                 DraftUpdate draftUpdate
         ) {
-            this(replyText, nextStep, selectedSku, sendProductPhotos, false, cancelCheckout, confirmOrderNow, draftUpdate);
+            this(replyText, nextStep, selectedSku, sendProductPhotos, false, cancelCheckout, confirmOrderNow, draftUpdate, null);
+        }
+
+        public boolean isNonDataIntent() {
+            return messageIntent == MessageIntent.FAQ_QUESTION
+                    || messageIntent == MessageIntent.COMPLAINT_OR_CLARIFICATION
+                    || messageIntent == MessageIntent.IDENTITY_OR_CHITCHAT
+                    || messageIntent == MessageIntent.OUT_OF_SCOPE;
         }
     }
 

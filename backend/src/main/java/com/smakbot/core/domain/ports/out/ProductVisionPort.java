@@ -1,9 +1,16 @@
 package com.smakbot.core.domain.ports.out;
 
 /**
- * Puerto de salida para análisis e identificación visual de productos en imágenes (promocionales, catálogos o fotos).
+ * Puerto de salida para análisis e identificación visual de productos en imágenes (promocionales, catálogos, comprobantes o capturas).
  */
 public interface ProductVisionPort {
+
+    enum ImageType {
+        PRODUCT,
+        PAYMENT_RECEIPT,
+        CHAT_SCREENSHOT,
+        OTHER
+    }
 
     ProductVisionResult analyzeImage(byte[] imageBytes, String mimeType, String caption);
 
@@ -11,8 +18,17 @@ public interface ProductVisionPort {
             String sku,
             String productName,
             Double detectedPrice,
-            String summary
+            String summary,
+            ImageType imageType
     ) {
+        /** Constructor retrocompatible para llamadas existentes sin imageType. */
+        public ProductVisionResult(String sku, String productName, Double detectedPrice, String summary) {
+            this(sku, productName, detectedPrice, summary,
+                    ((sku != null && !sku.isBlank()) || (productName != null && !productName.isBlank()))
+                            ? ImageType.PRODUCT
+                            : ImageType.OTHER);
+        }
+
         public boolean hasSku() {
             return sku != null && !sku.isBlank();
         }
@@ -20,6 +36,11 @@ public interface ProductVisionPort {
         public boolean hasProduct() {
             return (productName != null && !productName.isBlank()) || hasSku();
         }
+
+        public boolean isNonProductImage() {
+            return imageType == ImageType.CHAT_SCREENSHOT
+                    || imageType == ImageType.PAYMENT_RECEIPT
+                    || (imageType == ImageType.OTHER && !hasProduct());
+        }
     }
 }
-

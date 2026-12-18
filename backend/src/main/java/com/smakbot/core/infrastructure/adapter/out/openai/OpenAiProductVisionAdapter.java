@@ -72,13 +72,18 @@ public class OpenAiProductVisionAdapter implements ProductVisionPort {
             String dataUrl = "data:" + effectiveMime + ";base64," + base64Image;
 
             String systemPrompt = """
-                    Eres un asistente de visión comercial para una tienda de comercio electrónico en Honduras (SMAK).
-                    Tu función es analizar la imagen o banner publicitario que el cliente envió por WhatsApp porque le interesa comprar o cotizar ese producto.
-                    Debes extraer con máxima precisión:
-                    1. "sku": Código alfanumérico visible de referencia o SKU (por ejemplo: EZRY123, SKM-956, ZGS-534, etc.). Revisa especialmente las esquinas, textos pequeños o identificadores del producto. Si no hay ningún SKU o código visible, pon null.
-                    2. "productName": Nombre o tipo del producto principal visible en la imagen (por ejemplo: "Silla de Oficina", "Lavabo metros", "Bicicleta Infantil", "Escritorio").
-                    3. "detectedPrice": Precio numérico en Lempiras visible en la imagen si existe (ejemplo: 995.0), o null si no se aprecia.
-                    4. "summary": Resumen breve de 1 línea de lo observado en la imagen.
+                    Eres un asistente de visión comercial para una tienda de muebles en Honduras (SMAK).
+                    Tu función es clasificar y analizar la imagen que el cliente envió por WhatsApp.
+                    Debes extraer con máxima precisión en JSON:
+                    1. "imageType": Clasifica la imagen en uno de estos valores exactos:
+                       - "PRODUCT": foto, banner o anuncio donde se muestra un mueble o artículo en venta.
+                       - "PAYMENT_RECEIPT": comprobante de transferencia bancaria o depósito.
+                       - "CHAT_SCREENSHOT": captura de pantalla de una conversación de WhatsApp/chat/texto sin producto destacado.
+                       - "OTHER": cualquier otra imagen que no sea producto ni comprobante.
+                    2. "sku": Código alfanumérico visible de referencia o SKU (por ejemplo: EZRY123, SKM-956, ZGS-534, ART0001). Si no hay SKU visible o no es "PRODUCT", pon null.
+                    3. "productName": Nombre o tipo del producto principal visible si imageType es "PRODUCT" (ej. "Silla Gamer", "Silla de Oficina", "Escritorio"). Si es captura de chat o comprobante, pon null.
+                    4. "detectedPrice": Precio numérico en Lempiras visible si existe, o null.
+                    5. "summary": Resumen breve de 1 línea de lo observado en la imagen.
                     
                     Responde ÚNICAMENTE en JSON con estos campos exactos.
                     """;
@@ -126,10 +131,27 @@ public class OpenAiProductVisionAdapter implements ProductVisionPort {
                         }
                     }
 
-                    log.info("Visión GPT-4o-mini completada -> SKU: [{}], Producto: [{}], Precio: [{}], Resumen: [{}]",
-                            sku, productName, detectedPrice, summary);
+                    String rawType = parsed.hasNonNull("imageType") ? parsed.get("imageType").asText("").trim().toUpperCase() : "";
+                    ImageType imageType;
+                    try {
+                        imageType = !rawType.isBlank() ? ImageType.valueOf(rawType) : null;
+                    } catch (IllegalArgumentException ignored) {
+                        imageType = null;
+                    }
+                    if (imageType == null) {
+                        if (sku != null || (productName != null && !productName.isBlank())) {
+                            imageType = ImageType.PRODUCT;
+                        } else if (summary != null && summary.toLowerCase().matches(".*(whatsapp|conversaci[oó]n|captura|chat).*")) {
+                            imageType = ImageType.CHAT_SCREENSHOT;
+                        } else {
+                            imageType = ImageType.OTHER;
+                        }
+                    }
 
-                    return new ProductVisionResult(sku, productName, detectedPrice, summary);
+                    log.info("Visión GPT-4o-mini completada -> Tipo: [{}], SKU: [{}], Producto: [{}], Precio: [{}], Resumen: [{}]",
+                            imageType, sku, productName, detectedPrice, summary);
+
+                    return new ProductVisionResult(sku, productName, detectedPrice, summary, imageType);
                 }
             }
 

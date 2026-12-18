@@ -27,24 +27,30 @@ public final class HondurasOrderValidator {
             "menu", "reiniciar", "nombre", "yo", "consumidor", "final", "factura"
     );
 
-    /** Palabras que invalidan una frase como nombre propio (intenciones de compra, direcciones, ciudades, productos). */
+    /** Palabras que invalidan una frase como nombre propio (intenciones de compra, direcciones, preguntas, paqueterías, ciudades, productos). */
     private static final Set<String> FORBIDDEN_NAME_TOKENS = Set.of(
             "quiero", "kiero", "necesito", "busco", "deseo", "dame", "mandame", "manda", "enviar", "envio",
-            "entrega", "entregar", "pedido", "orden", "ordenar", "comprar", "compra", "modificar", "cambiar",
-            "corregir", "actualizar", "cancelar", "confirmar", "precio", "cuanto", "cuesta", "vale", "total",
+            "envian", "envias", "mandan", "mandas", "entrega", "entregas", "entregar", "entregan", "haces", "hacen",
+            "trabajan", "trabajas", "puedes", "pueden", "puedo", "tienen", "tienes", "aceptan", "acepta", "cobran",
+            "tardan", "llega", "llegan", "sirves", "funciona", "ayuda", "pregunte", "preguntar", "respondiste", "contestaste",
+            "pedido", "orden", "ordenar", "comprar", "compra", "modificar", "cambiar", "corregir", "actualizar",
+            "cancelar", "confirmar", "precio", "cuanto", "cuesta", "vale", "total", "con", "por", "para", "si", "que",
             "silla", "sillas", "mesa", "mesas", "escritorio", "mueble", "muebles", "hamaca", "columpio", "set",
             "unidad", "unidades", "pieza", "piezas", "foto", "fotos", "video", "videos", "catalogo",
             "direccion", "ubicacion", "calle", "avenida", "ave", "colonia", "barrio", "residencial", "casa",
-            "bloque", "edificio", "agencia", "cargo", "expreso", "caex", "honduras", "ciudad", "municipio",
+            "bloque", "edificio", "agencia", "cargo", "expreso", "caex", "forza", "forsa", "dhl", "fedex",
+            "servientrega", "paqueteria", "transportadora", "encomienda", "honduras", "ciudad", "municipio",
             "tegucigalpa", "ceiba", "choloma", "comayagua", "cortes", "roatan", "utila", "progreso", "sps",
             "whatsapp", "whats", "llamadas", "llamada", "telefono", "celular", "numero", "linea", "saldo",
             "factura", "rtn", "efectivo", "transferencia", "tarjeta", "garantia", "armado", "mayoreo",
-            "hola", "buenas", "buenos", "dias", "tardes", "noches", "gracias", "favor", "solo"
+            "hola", "buenas", "buenos", "dias", "tardes", "noches", "gracias", "favor", "solo",
+            "eres", "ia", "bot", "robot", "maquina", "humano", "persona", "real", "asesor"
     );
 
     private static final Set<String> FORBIDDEN_NAME_PHRASES = Set.of(
             "san pedro", "puerto cortes", "la ceiba", "el progreso", "santa rosa",
-            "cargo expreso", "por favor", "solo whatsapp", "la entrega", "el envio"
+            "cargo expreso", "por favor", "solo whatsapp", "la entrega", "el envio",
+            "te pregunte", "eres una", "no me", "entregas con", "haces envios"
     );
 
     private static final Pattern MULTI_SLOT_NAME_SPLIT = Pattern.compile(
@@ -322,9 +328,19 @@ public final class HondurasOrderValidator {
         return ALPHA_WORD.matcher(trimmed).matches();
     }
 
-    private static boolean containsQuestionKeyword(String norm) {
-        return norm.contains("cuanto vale") || norm.contains("cuanto cuesta") || norm.contains("precio")
-                || norm.contains("envio gratis") || norm.contains("horario") || norm.contains("tienen stock");
+    public static boolean containsQuestionKeyword(String norm) {
+        if (norm == null || norm.isBlank()) return false;
+        String padded = " " + norm + " ";
+        return norm.contains("cuanto vale") || norm.contains("cuanto cuesta") || norm.contains("cuanto por")
+                || norm.contains("precio") || norm.contains("envio gratis") || norm.contains("horario")
+                || norm.contains("tienen stock") || norm.contains("pregunte") || norm.contains("no me respond")
+                || norm.contains("no me contest") || norm.contains("entregas con") || norm.contains("entregan con")
+                || norm.contains("haces envios") || norm.contains("hacen envios") || norm.contains("trabajan con")
+                || norm.contains("aceptan tarjeta") || norm.contains("cuenta bancaria") || norm.contains("fotos reales")
+                || padded.contains(" forza ") || padded.contains(" forsa ") || padded.contains(" dhl ")
+                || padded.contains(" fedex ") || padded.contains(" servientrega ")
+                || padded.contains(" eres ia ") || padded.contains(" eres una ia ") || padded.contains(" eres bot ")
+                || padded.contains(" robot ") || padded.contains(" garantia ") || padded.contains(" armado ");
     }
 
     public static String normalize(String input) {

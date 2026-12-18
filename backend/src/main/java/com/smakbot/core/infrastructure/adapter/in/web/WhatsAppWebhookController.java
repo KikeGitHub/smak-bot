@@ -125,12 +125,29 @@ public class WhatsAppWebhookController {
                 }
                 WhatsAppConfig config = configOpt.get();
 
+                java.util.Map<String, java.util.List<WhatsAppWebhookPayload.Message>> grouped = new java.util.LinkedHashMap<>();
                 for (WhatsAppWebhookPayload.Message msg : val.getMessages()) {
                     if (msg.getId() != null && !idempotencyService.isFirstTime(msg.getId())) {
                         log.info("Mensaje duplicado de Meta ignorado para messageId: {}", msg.getId());
                         continue;
                     }
-                    handleSingleMessage(config, val, msg);
+                    String fromKey = msg.getFrom() != null ? msg.getFrom() : "unknown";
+                    grouped.computeIfAbsent(fromKey, k -> new java.util.ArrayList<>()).add(msg);
+                }
+                for (java.util.Map.Entry<String, java.util.List<WhatsAppWebhookPayload.Message>> senderEntry : grouped.entrySet()) {
+                    String senderKey = (config.tenantId() != null ? config.tenantId() : "default") + ":" + senderEntry.getKey();
+                    WhatsAppSenderBatchCoordinator.submitAndRun(
+                            senderKey,
+                            senderEntry.getValue(),
+                            batch -> WhatsAppSenderBatchCoordinator.dispatchBatch(
+                                    config,
+                                    val,
+                                    batch,
+                                    notificationSenderPort,
+                                    productVisionPort,
+                                    singleMsg -> handleSingleMessage(config, val, singleMsg)
+                            )
+                    );
                 }
             }
         }
@@ -202,16 +219,34 @@ public class WhatsAppWebhookController {
                     messageText = "Quiero el producto con SKU " + vision.sku()
                             + (vision.productName() != null ? " (" + vision.productName() + ")" : "")
                             + (userCaption != null && !userCaption.isBlank() ? ". Mensaje del cliente: " + userCaption : "");
-                } else if (vision != null && vision.hasProduct()) {
+                } else if (vision != null && vision.hasProduct() && !vision.isNonProductImage()) {
                     log.info("Producto detectado por visión: [{}] (Precio: {})", vision.productName(), vision.detectedPrice());
                     messageText = "Quiero comprar " + vision.productName()
                             + (vision.detectedPrice() != null ? " de L." + vision.detectedPrice() : "")
                             + (userCaption != null && !userCaption.isBlank() ? ". Mensaje del cliente: " + userCaption : "");
+                } else if (vision != null && vision.isNonProductImage()) {
+                    if (userCaption != null && !userCaption.isBlank()) {
+                        messageText = userCaption;
+                    } else {
+                        log.info("Imagen no comercial detectada ({}) para remitente {}; respondiendo sin iniciar pitch.",
+                                vision.imageType(), msg.getFrom());
+                        notificationSenderPort.sendText(config, msg.getFrom(),
+                                WhatsAppSenderBatchCoordinator.nonProductImageMessage(vision.imageType()));
+                        return;
+                    }
+                } else if (userCaption != null && !userCaption.isBlank()) {
+                    messageText = userCaption;
                 } else {
-                    messageText = (userCaption != null && !userCaption.isBlank()) ? userCaption : "Hola, me interesa este producto";
+                    notificationSenderPort.sendText(config, msg.getFrom(),
+                            "Recibí tu imagen, pero no pude identificar qué mueble buscas. ¿Me compartes el nombre del modelo o una foto más clara del producto?");
+                    return;
                 }
+            } else if (userCaption != null && !userCaption.isBlank()) {
+                messageText = userCaption;
             } else {
-                messageText = (userCaption != null && !userCaption.isBlank()) ? userCaption : "Hola, me interesa este producto";
+                notificationSenderPort.sendText(config, msg.getFrom(),
+                        "Recibí tu imagen, pero no pude leerla en este momento. ¿Me compartes el nombre del producto o en qué te puedo ayudar?");
+                return;
             }
             log.info("Texto interpretado para el motor comercial a partir de imagen WA: '{}'", messageText);
         }

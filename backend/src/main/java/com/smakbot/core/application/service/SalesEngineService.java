@@ -11,6 +11,7 @@ import com.smakbot.core.domain.ports.out.*;
 import com.smakbot.core.domain.ports.out.AiSalesAssistantPort.AssistantDecision;
 import com.smakbot.core.domain.ports.out.AiSalesAssistantPort.CampaignContext;
 import com.smakbot.core.domain.ports.out.AiSalesAssistantPort.DraftUpdate;
+import com.smakbot.core.domain.ports.out.AiSalesAssistantPort.MessageIntent;
 import com.smakbot.core.domain.ports.out.AiSalesAssistantPort.RuleContext;
 import com.smakbot.core.infrastructure.persistence.repository.SpringDataBotRuleRepository;
 import com.smakbot.core.infrastructure.persistence.repository.SpringDataCampaignRepository;
@@ -24,6 +25,7 @@ import java.text.Normalizer;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -114,6 +116,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 .orElseGet(() -> new ChatSession(sessionId, tenantId, msg.channel()));
 
         session.setLastInteraction(OffsetDateTime.now());
+        healPollutedCheckoutDraft(session, catalog);
         CheckoutStep prevStep = session.getStep() != null ? session.getStep() : CheckoutStep.IDLE;
 
         String rawText = msg.text() != null ? msg.text().trim() : "";
@@ -320,10 +323,18 @@ public class SalesEngineService implements ProcessMessageUseCase {
         }
 
         String validationError = null;
+        boolean aiNonDataIntent = decision.isNonDataIntent();
+        if (!prevStep.isCheckout()
+                && (decision.messageIntent() == MessageIntent.IDENTITY_OR_CHITCHAT
+                || decision.messageIntent() == MessageIntent.OUT_OF_SCOPE)) {
+            session.setCheckout(null);
+            session.setStep(CheckoutStep.IDLE);
+            nextStep = CheckoutStep.IDLE;
+        }
         boolean customerRequestedInvoiceNow = HondurasOrderValidator.explicitInvoiceRequested(rawText);
         if (!decision.cancelCheckout() && (!decision.confirmOrderNow() || customerRequestedInvoiceNow)) {
             validationError = applyDraftUpdatesAndValidate(
-                    session, prevStep, decision.draftUpdate(), selectedProduct, catalog, tenant, rawText, effectiveLocation
+                    session, prevStep, decision.draftUpdate(), selectedProduct, catalog, tenant, rawText, effectiveLocation, aiNonDataIntent
             );
         }
 
@@ -391,7 +402,8 @@ public class SalesEngineService implements ProcessMessageUseCase {
                         allowConfirmNow = false;
                         boolean skippedAhead = stepOrder(nextStep) > stepOrder(requiredStep);
                         boolean rejectedCurrent = (validationError != null);
-                        boolean isQuestion = isCheckoutQuestion(rawText, normText, prevStep, effectiveLocation);
+                        boolean isQuestion = aiNonDataIntent
+                                || isCheckoutQuestion(rawText, normText, prevStep, effectiveLocation);
 
                         if (rejectedCurrent && !isQuestion) {
                             session.setStep(requiredStep);
@@ -408,7 +420,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
                                 if (requiredStep == CheckoutStep.NAME) {
                                     replyText = replyText.replaceAll("(?im)\\n*[^\\n]*(?:ind[ií]came|comp[aá]rteme|env[ií]ame)[^\\n]*(?:direcci[oó]n|tel[eé]fono)[^\\n]*\\.?$", "").trim();
                                 }
-                                if (!replyText.contains("?") && !replyText.toLowerCase(Locale.ROOT).contains("nombre completo")) {
+                                if (!replyAlreadyAsksForStep(replyText, requiredStep)) {
                                     replyText = replyText + "\n\n" + buildPromptForStep(tenantId, requiredStep, draft);
                                 }
                             }
@@ -420,8 +432,8 @@ public class SalesEngineService implements ProcessMessageUseCase {
                             if (!isQuestion && prevStep != requiredStep && prevStep != CheckoutStep.IDLE
                                     && (requiredStep == CheckoutStep.QUANTITY || requiredStep == CheckoutStep.ADDRESS || requiredStep == CheckoutStep.PHONE)) {
                                 replyText = buildPromptForStep(tenantId, requiredStep, draft);
-                            } else if (isQuestion && !replyText.contains("?")) {
-                                // Si GPT respondió una duda abierta durante el checkout, reanudar el paso pendiente sin cortar la captura
+                            } else if (isQuestion && !replyAlreadyAsksForStep(replyText, requiredStep)) {
+                                // Si GPT respondió una duda abierta o queja durante el checkout, reanudar el paso pendiente sin cortar la captura
                                 replyText = replyText + "\n\n" + buildPromptForStep(tenantId, requiredStep, draft);
                             }
                         }
@@ -898,6 +910,22 @@ public class SalesEngineService implements ProcessMessageUseCase {
             String rawText,
             GeoLocation location
     ) {
+        return applyDraftUpdatesAndValidate(
+                session, prevStep, update, selectedProduct, catalog, tenant, rawText, location, false
+        );
+    }
+
+    private String applyDraftUpdatesAndValidate(
+            ChatSession session,
+            CheckoutStep prevStep,
+            DraftUpdate update,
+            Product selectedProduct,
+            List<Product> catalog,
+            Tenant tenant,
+            String rawText,
+            GeoLocation location,
+            boolean aiNonDataIntent
+    ) {
         if (session.getStep() == CheckoutStep.IDLE && update == null) {
             session.setCheckout(null);
             return null;
@@ -909,6 +937,11 @@ public class SalesEngineService implements ProcessMessageUseCase {
             return null;
         }
 
+        if (session.getStep() == CheckoutStep.IDLE && aiNonDataIntent && !hasExplicitQuantityInMessage(rawText)) {
+            session.setCheckout(null);
+            return null;
+        }
+
         Product targetProduct = selectedProduct;
         if (update != null && update.productSku() != null && !update.productSku().isBlank()) {
             targetProduct = resolveProductBySku(update.productSku(), catalog).orElse(selectedProduct);
@@ -916,9 +949,9 @@ public class SalesEngineService implements ProcessMessageUseCase {
 
         CheckoutDraft draft = session.getCheckout();
         if (draft == null && targetProduct != null && session.getStep().isCheckout()) {
-            boolean explicitQty = hasExplicitQuantityInMessage(rawText);
+            boolean explicitQty = !aiNonDataIntent && hasExplicitQuantityInMessage(rawText);
             Integer parsedQty = parseQuantityFromText(rawText);
-            int initialQty = (update != null && update.quantity() != null && update.quantity() > 0)
+            int initialQty = (!aiNonDataIntent && update != null && update.quantity() != null && update.quantity() > 0 && explicitQty)
                     ? update.quantity()
                     : (explicitQty && parsedQty != null ? parsedQty : 1);
             draft = CheckoutDraft.start(targetProduct, initialQty, generateOrderNumber(tenant), explicitQty);
@@ -946,8 +979,10 @@ public class SalesEngineService implements ProcessMessageUseCase {
             currentDraft.whatsappOnly = true;
         }
 
+        boolean isQuestion = aiNonDataIntent || isCheckoutQuestion(rawText, normalizeCommand(rawText), prevStep, location);
+
         // A2 (Slot-filling): extraer datos adicionales válidos presentes en el mismo turno sin sobrescribir datos previos
-        if (rawText != null && !rawText.isBlank()) {
+        if (!isQuestion && rawText != null && !rawText.isBlank()) {
             if (prevStep != CheckoutStep.ADDRESS && prevStep != CheckoutStep.PHONE
                     && hasExplicitQuantityInMessage(rawText)) {
                 Integer multiQty = parseQuantityFromText(rawText);
@@ -967,7 +1002,6 @@ public class SalesEngineService implements ProcessMessageUseCase {
         }
 
         String validationError = null;
-        boolean isQuestion = isCheckoutQuestion(rawText, normalizeCommand(rawText), prevStep, location);
 
         // 1. Validar entrada directa del turno actual según el paso previo (protege contra errores del LLM)
         if (!isQuestion && rawText != null && !rawText.isBlank()) {
@@ -1008,9 +1042,13 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     }
                 }
                 case QUANTITY -> {
-                    Integer qtyVal = (update != null && update.quantity() != null && update.quantity() > 0)
-                            ? update.quantity()
-                            : parseQuantityFromText(rawText);
+                    boolean explicitQty = hasExplicitQuantityInMessage(rawText);
+                    Integer parsedQty = parseQuantityFromText(rawText);
+                    Integer qtyVal = explicitQty
+                            ? ((parsedQty != null && parsedQty > 0)
+                                ? parsedQty
+                                : (update != null && update.quantity() != null && update.quantity() > 0 ? update.quantity() : null))
+                            : null;
                     if (qtyVal != null && qtyVal > 0) {
                         draft.quantity = qtyVal;
                         draft.quantityConfirmed = true;
@@ -1147,6 +1185,63 @@ public class SalesEngineService implements ProcessMessageUseCase {
         });
 
         return validationError;
+    }
+
+    private void healPollutedCheckoutDraft(ChatSession session, List<Product> catalog) {
+        CheckoutDraft draft = session.getCheckout();
+        if (draft == null) {
+            return;
+        }
+        boolean modified = false;
+        if (draft.name != null && !draft.name.isBlank() && !HondurasOrderValidator.isValidFullName(draft.name)) {
+            draft.name = null;
+            draft.recipientName = null;
+            modified = true;
+        }
+        if (draft.address != null && !draft.address.isBlank()
+                && !HondurasOrderValidator.isValidHondurasAddress(draft.address, draft.location)) {
+            draft.address = null;
+            draft.location = null;
+            draft.agencyPickup = false;
+            modified = true;
+        }
+        if (draft.phone != null && !draft.phone.isBlank() && !HondurasOrderValidator.isValidHondurasPhone(draft.phone)) {
+            draft.phone = null;
+            modified = true;
+        }
+        if (draft.requiresInvoice && draft.rtn != null && !draft.rtn.isBlank()
+                && !"Consumidor Final (Sin RTN)".equalsIgnoreCase(draft.rtn)
+                && !HondurasOrderValidator.isValidHondurasRtn(draft.rtn)) {
+            draft.rtn = null;
+            modified = true;
+        }
+        if (modified && session.getStep() != null && session.getStep().isCheckout()) {
+            Product prod = resolveProductBySku(draft.productSku, catalog).orElse(null);
+            CheckoutStep cleanStep = computeNextPendingStep(draft, prod);
+            if (stepOrder(session.getStep()) > stepOrder(cleanStep)
+                    || (session.getStep() == CheckoutStep.CONFIRM && cleanStep != CheckoutStep.CONFIRM)) {
+                session.setStep(cleanStep);
+            }
+        }
+    }
+
+    private boolean replyAlreadyAsksForStep(String replyText, CheckoutStep requiredStep) {
+        if (replyText == null || replyText.isBlank()) {
+            return false;
+        }
+        String lower = replyText.toLowerCase(Locale.ROOT);
+        if (!lower.contains("?")) {
+            return false;
+        }
+        return switch (requiredStep) {
+            case NAME -> lower.contains("nombre");
+            case QUANTITY -> lower.contains("cuántas") || lower.contains("cuantas") || lower.contains("unidades");
+            case ADDRESS -> lower.contains("dirección") || lower.contains("direccion") || lower.contains("enviamos");
+            case PHONE -> lower.contains("teléfono") || lower.contains("telefono") || lower.contains("número") || lower.contains("numero");
+            case INVOICE_RTN -> lower.contains("rtn");
+            case INVOICE_BUSINESS_NAME -> lower.contains("razón social") || lower.contains("razon social");
+            default -> true;
+        };
     }
 
     private CheckoutDraft ensureDraftForConfirmation(
@@ -1483,6 +1578,21 @@ public class SalesEngineService implements ProcessMessageUseCase {
         return expanded.toString().trim();
     }
 
+    private static final Set<String> FAQ_STOPWORDS = Set.of(
+            "el", "la", "los", "las", "un", "una", "unos", "unas",
+            "de", "del", "en", "con", "por", "para", "a", "al",
+            "y", "o", "u", "que", "si", "no", "me", "te", "se", "lo", "le",
+            "es", "son", "esta", "estan", "hay", "tu", "su", "mi", "yo", "ya",
+            "oye", "hola", "oiga", "buenas", "disculpa", "pregunte", "pregunta", "eso"
+    );
+
+    private static final Set<String> DISTINCTIVE_FAQ_TOKENS = Set.of(
+            "forza", "dhl", "fedex", "servientrega", "paqueteria",
+            "roatan", "utila", "guanaja", "islas",
+            "banpais", "ficohsa", "bac", "atlantida", "occidente", "rtn",
+            "ia", "bot", "robot", "chatbot", "maquina", "whatsapp"
+    );
+
     private Optional<BotReply> tryMatchDbFaqRule(
             String tenantId,
             ChatSession session,
@@ -1503,6 +1613,11 @@ public class SalesEngineService implements ProcessMessageUseCase {
         if (prevStep == CheckoutStep.PHONE && HondurasOrderValidator.isValidHondurasPhone(rawText)) return Optional.empty();
         if (prevStep == CheckoutStep.CONFIRM && containsAny(normText, "confirmar", "confirmo", "modificar", "cambiar")) return Optional.empty();
         if (isPhotoQuery(normText) || isRealPhotosQuery(normText) || isVideoQuery(normText)) return Optional.empty();
+        if (isMultiUnitPriceQuery(normText, rawText)) return Optional.empty();
+
+        String faqNorm = normalizeFaqText(normText);
+        String expandedFaqNorm = normalizeFaqText(expandedNormText);
+        Set<String> queryTokens = extractFaqTokens(expandedFaqNorm);
 
         RuleContext bestRule = null;
         int bestScore = 0;
@@ -1513,18 +1628,39 @@ public class SalesEngineService implements ProcessMessageUseCase {
             if (rule.trainingPhrases() == null || rule.trainingPhrases().isEmpty()) continue;
 
             for (String phrase : rule.trainingPhrases()) {
-                String np = normalizeCommand(phrase);
-                if (np.length() < 4) continue;
+                String np = normalizeFaqText(normalizeCommand(phrase));
+                if (np.length() < 3) continue;
 
                 int score = 0;
-                if (normText.equals(np) || expandedNormText.equals(np)) {
-                    score = 100 + np.length();
-                } else if (normText.contains(np) || expandedNormText.contains(np)) {
-                    // Evitar falsos positivos de frases muy cortas sueltas dentro de mensajes largos
-                    if (np.length() >= 7 || np.contains(" ")) {
-                        score = 60 + np.length();
+                if (faqNorm.equals(np) || expandedFaqNorm.equals(np)) {
+                    score = 200 + np.length();
+                } else if (faqNorm.contains(np) || expandedFaqNorm.contains(np)) {
+                    if (np.length() >= 6 || np.contains(" ")) {
+                        score = 120 + np.length();
                     }
                 }
+
+                if (score == 0 && !queryTokens.isEmpty()) {
+                    Set<String> phraseTokens = extractFaqTokens(np);
+                    if (!phraseTokens.isEmpty()) {
+                        int matched = 0;
+                        boolean distinctiveMatched = false;
+                        for (String pt : phraseTokens) {
+                            if (queryTokens.contains(pt)) {
+                                matched++;
+                                if (DISTINCTIVE_FAQ_TOKENS.contains(pt)) {
+                                    distinctiveMatched = true;
+                                }
+                            }
+                        }
+                        if (matched == phraseTokens.size() && (matched >= 2 || distinctiveMatched)) {
+                            score = 130 + matched * 15;
+                        } else if (matched >= 1 && distinctiveMatched && phraseTokens.size() <= 4) {
+                            score = 80 + matched * 20;
+                        }
+                    }
+                }
+
                 if (score > bestScore) {
                     bestScore = score;
                     bestRule = rule;
@@ -1532,11 +1668,14 @@ public class SalesEngineService implements ProcessMessageUseCase {
             }
         }
 
-        if (bestRule == null) {
+        if (bestRule == null || bestScore < 95) {
             return Optional.empty();
         }
 
-        Product currentProd = resolveProductBySku(session.getSelectedSku(), catalog).orElse(null);
+        boolean isIdentityRule = "Atención".equalsIgnoreCase(bestRule.category())
+                || (bestRule.name() != null && bestRule.name().toLowerCase(Locale.ROOT).contains("identidad"));
+
+        Product currentProd = isIdentityRule ? null : resolveProductBySku(session.getSelectedSku(), catalog).orElse(null);
         String baseReply = bestRule.response();
         if (baseReply == null || baseReply.isBlank()) {
             if (currentProd != null) {
@@ -1550,6 +1689,11 @@ public class SalesEngineService implements ProcessMessageUseCase {
         }
 
         String finalReply = HondurasDeliveryPolicy.sanitizeCustomerReply(baseReply);
+        boolean isRepeatedClarification = containsAny(normText,
+                "pregunte", "te pregunte", "ya te dije", "no me contestaste", "eso no pregunte", "no respondiste");
+        if (isRepeatedClarification && !finalReply.toLowerCase(Locale.ROOT).startsWith("disculpa")) {
+            finalReply = "Disculpa la confusión. " + finalReply;
+        }
         CheckoutStep stepToKeep = prevStep;
 
         // Nunca cortar el flujo de compra: si hay borrador activo, continuar pidiendo el dato pendiente
@@ -1562,10 +1706,44 @@ public class SalesEngineService implements ProcessMessageUseCase {
             finalReply = finalReply + "\n\n" + buildPromptForStep(tenantId, required, draft);
         }
 
+        if (isIdentityRule && !session.inCheckout()) {
+            return Optional.of(BotReply.text(finalReply).build(stepToKeep));
+        }
+
         return Optional.of(BotReply.text(finalReply)
                 .product(currentProd)
                 .orderDraft(session.getCheckout())
                 .build(stepToKeep));
+    }
+
+    private String normalizeFaqText(String norm) {
+        if (norm == null || norm.isBlank()) {
+            return "";
+        }
+        return norm
+                .replaceAll("\\bfor[sz]a\\b", "forza")
+                .replaceAll("\\bforssa\\b", "forza")
+                .replaceAll("\\bkiero\\b", "quiero")
+                .replaceAll("\\bpresio\\b", "precio")
+                .replaceAll("\\bmand[ae]n\\b", "envian")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    private Set<String> extractFaqTokens(String text) {
+        Set<String> tokens = new HashSet<>();
+        if (text == null || text.isBlank()) {
+            return tokens;
+        }
+        for (String t : text.split("\\s+")) {
+            if (t.isBlank() || FAQ_STOPWORDS.contains(t)) {
+                continue;
+            }
+            if (t.length() >= 3 || DISTINCTIVE_FAQ_TOKENS.contains(t)) {
+                tokens.add(t);
+            }
+        }
+        return tokens;
     }
 
     private Optional<BotReply> tryHandlePureQuantityIntent(
@@ -1885,8 +2063,20 @@ public class SalesEngineService implements ProcessMessageUseCase {
     }
 
     private static final Pattern NON_QTY_UNIT_AFTER_NUMBER = Pattern.compile(
-            "(?i)\\b(\\d{1,3})\\s*(calle|ave\\.?|avenida|piso|nivel|bloque|casa|cuadra|km|cm|mm|kg|lbs?|pulgadas?|d[ií]as?|horas?|meses?|a[nñ]os?|grados?|°)\\b"
+            "(?i)\\b(\\d{1,3})\\s*(calle|ave\\.?|avenida|piso|nivel|bloque|casa|cuadra|km|cm|mm|kg|lbs?|pulgadas?|d[ií]as?|semanas?|horas?|minutos?|segundos?|meses?|a[nñ]os?|grados?|°)\\b"
     );
+
+    private static final Pattern EXPLICIT_ONE_WORD_PATTERN = Pattern.compile(
+            "(?:^\\s*(?:uno|una|un)\\s*$|\\buno\\b|\\b(?:quiero|dame|necesito|manda|mandame|ponme|llevo|solo|solamente)\\s+un[ao]?\\b(?!\\s+(?:pregunta|duda|consulta|ia|bot|robot|foto|imagen|info|rebaja|descuento|entrega|respuesta|favor))|\\bun[ao]?\\s+(?:unidad|pieza|silla|mesa|escritorio|hamaca|mueble|set|combo|solo|sola)\\b)"
+    );
+
+    private static final Pattern WORD_DOS = Pattern.compile("\\bdos\\b");
+    private static final Pattern WORD_TRES = Pattern.compile("\\btres\\b");
+    private static final Pattern WORD_CUATRO = Pattern.compile("\\bcuatro\\b");
+    private static final Pattern WORD_CINCO = Pattern.compile("\\bcinco\\b");
+    private static final Pattern WORD_SEIS = Pattern.compile("\\bseis\\b");
+    private static final Pattern WORD_SIETE = Pattern.compile("\\bsiete\\b");
+    private static final Pattern WORD_OCHO = Pattern.compile("\\bocho\\b");
 
     private boolean hasExplicitQuantityInMessage(String rawText) {
         if (rawText == null || rawText.isBlank()) return false;
@@ -1894,7 +2084,14 @@ public class SalesEngineService implements ProcessMessageUseCase {
         String cleaned = NON_QTY_UNIT_AFTER_NUMBER.matcher(rawText).replaceAll(" ");
         if (STANDALONE_QTY_DIGITS.matcher(cleaned).find()) return true;
         String norm = normalizeCommand(cleaned);
-        return containsAny(norm, "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho");
+        return WORD_DOS.matcher(norm).find()
+                || WORD_TRES.matcher(norm).find()
+                || WORD_CUATRO.matcher(norm).find()
+                || WORD_CINCO.matcher(norm).find()
+                || WORD_SEIS.matcher(norm).find()
+                || WORD_SIETE.matcher(norm).find()
+                || WORD_OCHO.matcher(norm).find()
+                || EXPLICIT_ONE_WORD_PATTERN.matcher(norm).find();
     }
 
     private Integer parseQuantityFromText(String rawText) {
@@ -1910,14 +2107,14 @@ public class SalesEngineService implements ProcessMessageUseCase {
             }
         }
         String norm = normalizeCommand(cleaned);
-        if (containsAny(norm, "uno", "una", "un")) return 1;
-        if (containsAny(norm, "dos")) return 2;
-        if (containsAny(norm, "tres")) return 3;
-        if (containsAny(norm, "cuatro")) return 4;
-        if (containsAny(norm, "cinco")) return 5;
-        if (containsAny(norm, "seis")) return 6;
-        if (containsAny(norm, "siete")) return 7;
-        if (containsAny(norm, "ocho")) return 8;
+        if (EXPLICIT_ONE_WORD_PATTERN.matcher(norm).find()) return 1;
+        if (WORD_DOS.matcher(norm).find()) return 2;
+        if (WORD_TRES.matcher(norm).find()) return 3;
+        if (WORD_CUATRO.matcher(norm).find()) return 4;
+        if (WORD_CINCO.matcher(norm).find()) return 5;
+        if (WORD_SEIS.matcher(norm).find()) return 6;
+        if (WORD_SIETE.matcher(norm).find()) return 7;
+        if (WORD_OCHO.matcher(norm).find()) return 8;
         return null;
     }
 
@@ -1934,6 +2131,9 @@ public class SalesEngineService implements ProcessMessageUseCase {
         if (HondurasDeliveryPolicy.mentionsWarrantyOrDamage(norm) || HondurasDeliveryPolicy.mentionsAssemblyOrManual(norm)) {
             return true;
         }
+        if (HondurasOrderValidator.containsQuestionKeyword(norm)) {
+            return true;
+        }
         return containsAny(norm, "precio", "cuesta", "cuestan", "vale", "valen", "cuanto", "cuantos", "cuantas",
                 "a como", "en cuanto", "salen", "saldria", "saldrian", "seria por", "serian por", "total por",
                 "cotizar", "cotizacion", "color", "colores", "medida", "medidas", "dimensiones", "tamano",
@@ -1943,7 +2143,13 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 "sabado", "sabados", "fecha", "cuando llega", "cuanto tarda", "armado", "instructivo", "manual",
                 "descuento", "rebaja", "mejor precio", "mejoras precio", "mejora precio", "rebajas", "descuentos",
                 "mayoreo", "por mayor", "disponible", "disponibles", "stock", "existencia", "tienen", "tienes",
-                "como funciona", "como pago", "como es", "donde estan", "ubicacion", "tienda", "sucursal");
+                "como funciona", "como pago", "como es", "donde estan", "ubicacion", "tienda", "sucursal",
+                "forza", "forsa", "dhl", "fedex", "servientrega", "paqueteria",
+                "entregas con", "entregas por", "envias con", "envias por", "envios con", "envios por",
+                "trabajan con", "manejan", "realizan envios", "hacen envios",
+                "pregunte", "te pregunte", "ya te dije", "no me contestaste", "no respondiste",
+                "eres ia", "eres una ia", "eres bot", "eres un bot", "eres robot", "eres humano", "eres persona",
+                "inteligencia artificial");
     }
 
     private boolean isMultiUnitPriceQuery(String norm, String raw) {

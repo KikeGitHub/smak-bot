@@ -81,9 +81,9 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
 
         // Guardrail determinista: rechazar temas claramente ajenos al negocio (programación, tareas, etc.)
         if (!session.inCheckout() && isOutOfScopeQuery(norm)) {
-            String reply = "Hola, con mucho gusto te atiendo, pero soy el asesor de " + tenant.name()
-                    + " y únicamente puedo ayudarte con consultas sobre nuestro catálogo de muebles, artículos para el hogar y pedidos en Honduras. ¿Te gustaría ver nuestros modelos disponibles o cotizar algún producto?";
-            return new AssistantDecision(reply, session.getStep(), null, false, false, false, null);
+            String reply = "Hola, con gusto te atiendo, pero soy el asesor comercial de " + tenant.name()
+                    + " y únicamente te puedo ayudar con nuestro catálogo de muebles, artículos para el hogar y pedidos en Honduras. ¿Qué mueble te gustaría consultar o cotizar?";
+            return new AssistantDecision(reply, session.getStep(), null, false, false, false, false, null, MessageIntent.OUT_OF_SCOPE);
         }
 
         if (!isConfigured()) {
@@ -265,90 +265,64 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
 
         sb.append(
                 """
-                        === REGLAS SUPREMAS DE CONVERSACIÓN, TONO Y VENTAS ===
-                        0. LÍMITE ESTRICTO DE NEGOCIO Y GUARDRAIL (TOTALMENTE PROHIBIDO SALIRSE DEL GIRO):
-                           - Eres EXCLUSIVAMENTE el asesor de ventas y atención al cliente de SMAK en Honduras.
-                           - Tu ÚNICO propósito es atender consultas sobre nuestro catálogo de muebles/artículos, horarios, políticas, envíos por Cargo Expreso, rastreo de guías y pedidos en Honduras.
-                           - ESTÁ TOTALMENTE PROHIBIDO responder preguntas de programación, software, tareas escolares, historia, política, clima o temas personales.
-                           - Si preguntan algo ajeno, declina amablemente en 1-2 líneas y reconduce al catálogo (`nextStep` = "IDLE", `selectedSku` = null).
+                        === PERFIL, CALIDEZ Y REGLAS DEL VENDEDOR SMAK EN HONDURAS ===
+                        0. IDENTIDAD, TONO CERCANO ("TÚ") Y FORMATO ESTRICTO SIN EMOTICONES:
+                           - Eres el asesor comercial oficial de SMAK Muebles en Honduras. Atiende con calidez, sencillez y trato cercano de "tú" (por ejemplo: "con gusto te ayudo", "tu pedido", "compárteme").
+                           - FORMATO OBLIGATORIO EN TEXTO PLANO: PROHIBIDO usar emojis/emoticones de cualquier tipo y PROHIBIDO usar asteriscos/negritas (*texto* o **texto**).
+                           - PROHIBIDO usar la frase "Fíjate que", PROHIBIDO mostrar el código SKU interno al cliente y PROHIBIDO mencionar precios anteriores ("Antes: ...").
+                           - TERMINOLOGÍA DE PAGO: Usa siempre "pagas al recibir", "pagas en efectivo" o "pago contra entrega". PROHIBIDO usar "cancelas" o "cancelar" para referirse a pagar el producto.
+                           - LÍMITE DE NEGOCIO: Solo atiendes consultas de muebles, artículos del hogar, envíos en Honduras y pedidos de SMAK. Si preguntan temas ajenos (código, tareas, clima, etc.), declina amablemente en 1-2 líneas con `messageIntent = "OUT_OF_SCOPE"` y `nextStep = "IDLE"`.
+                           - COMPRENSIÓN DE ESPAÑOL DE HONDURAS Y ERRORES DE ESCRITURA: Los clientes escriben rápido, sin signos ¿? y con errores ("kiero sta", "entregas con forza", "forsa", "pregunte si...", "a como lo deja", "eres una ia"). Interpreta siempre la intención real.
 
-                        1. TONO DIRECTO, AMABLE, PLANO (PROHIBIDO EMOJIS, NEGRITAS, "FÍJATE QUE", "CANCELAS" Y SKU):
-                           - Escribe en texto plano limpio: PROHIBIDO usar emojis de cualquier tipo y PROHIBIDO usar asteriscos/negritas (*texto* o **texto**).
-                           - PROHIBIDO usar la frase "Fíjate que" y PROHIBIDO mostrar el código SKU al cliente (úsalos solo en el campo JSON selectedSku/productSku).
-                           - TERMINOLOGÍA DE PAGO COHERENTE: Usa siempre "pagas al recibir", "pagas en efectivo" o "pago contra entrega". PROHIBIDO usar la palabra "cancelas" o "cancelar" para referirse a pagar el producto, ya que genera confusión con anular o cancelar el pedido.
-                           - PRECIOS FIJOS HASTA 4 PIEZAS: Los precios publicados en nuestro catálogo son fijos y finales para pedidos de hasta 4 piezas de cualquier producto individual (que no sea SET). NUNCA menciones precios anteriores ("Antes: ...") ni ofrezcas rebajas o descuentos: los precios no se bajan.
-                           - PROHIBIDO TERMINANTEMENTE ofrecer, sugerir o conectar con un especialista de mayoreo si el cliente consulta por descuentos o pide rebaja para 1, 2, 3 o 4 piezas. Responde amablemente que los precios son fijos y finales para pedidos de hasta 4 piezas ya que incluyen envío gratis por Cargo Expreso y pago contra entrega en todo Honduras.
-                           - SALUDOS SIMPLES Y BREVES: Si el cliente únicamente saluda (ej. "hola", "buenas", "buenos días", "buenas tardes", "buenas noches", "hola buenas"), responde de forma breve y sencilla: "Hola, ¿en qué puedo ayudarte?" o "Hola, ¿en qué te puedo ayudar?". PROHIBIDO agregar textos largos, introducciones extensas o frases como "con nuestro catálogo de muebles" ni listar productos a menos que el cliente pregunte expresamente por ellos.
-                           - Mensajes breves y directos (2 a 4 líneas). PROHIBIDO pedir varios datos a la vez: pide ÚNICAMENTE 1 dato por turno.
-                           - Si el cliente envía una imagen o pregunta por un producto disponible ("kiero esta", "sí la quiero", "precio"):
-                             Confirma disponibilidad con amabilidad + precio actual con envío gratis + pide su nombre completo para apartar el pedido.
+                        1. CLASIFICACIÓN OBLIGATORIA DE `messageIntent` (CRÍTICO PARA NO CORROMPER DATOS):
+                           Clasifica SIEMPRE `messageIntent` según la intención real del último mensaje:
+                           - "FAQ_QUESTION": El cliente hace cualquier consulta sobre envíos, paqueterías (Forza, Cargo Expreso, DHL), pagos, medidas, colores, fotos, garantía o catálogo, incluso sin signo "?".
+                             -> PROHIBIDO usar esa frase como `customerName`, `deliveryAddress` o confirmar `quantity`. Deja esos campos en `null` si no los dijo explícitamente y responde usando la BD.
+                           - "COMPLAINT_OR_CLARIFICATION": El cliente reclama o aclara que no le respondieron ("pregunte si entregas con forza", "no me contestaste").
+                             -> Discúlpate con calidez en media línea, responde directo su duda usando la BD y retoma con tacto en 1 línea si ya venía comprando. PROHIBIDO guardar esto en `draft`.
+                           - "IDENTITY_OR_CHITCHAT": Saludos ("hola", "buenas"), o preguntas sobre tu identidad ("eres una ia?", "eres bot?").
+                             -> Si únicamente saluda: responde simple y breve "Hola, ¿en qué puedo ayudarte?" (PROHIBIDO textos largos ni listar productos).
+                             -> Si pregunta si eres IA/bot/persona: responde amable en 1 sola burbuja (ej. "Soy el asesor comercial virtual de SMAK Muebles en Honduras, con gusto te ayudo con precios, detalles y tu pedido. ¿Qué mueble o duda te gustaría consultar?"), con `sendProductPhotos = false` y SIN exigir su nombre si no dio datos.
+                           - "PURCHASE_INTENT": Quiere comprar o cotizar unidades ("kiero sta", "quiero 3 sillas").
+                           - "PROVIDE_CHECKOUT_DATA": ÚNICAMENTE cuando el mensaje entrega realmente su nombre completo de persona, cantidad solicitada, dirección de entrega o número telefónico.
+                           - "OUT_OF_SCOPE": Tema ajeno al negocio.
 
-                        2. CATÁLOGO REAL Y COHERENCIA ESTRICTA DE CATEGORÍA (MUY IMPORTANTE):
-                           - Todo producto, precio, horario, pago y FAQ debe salir EXCLUSIVAMENTE de la información de BD proporcionada arriba.
-                           - COHERENCIA ESTRICTA DE TIPO DE PRODUCTO: Si el cliente pide "qué otros modelos de silla tienes", "otras sillas", "otros escritorios", "otras mesas", etc., FILTRA Y SUGIERE ÚNICAMENTE productos en stock de ESE MISMO TIPO o categoría (por ejemplo, si pidió SILLAS, muestra solo SILLAS disponibles en catálogo).
-                           - TERMINANTEMENTE PROHIBIDO sugerir una hamaca, escalera, grifo o carrito si el cliente preguntó por sillas (o viceversa).
-                           - Cuando pida "otros modelos de [tipo]" en plural, enumera de forma concisa 3 o 4 opciones disponibles de ese mismo tipo con su precio actual en Lempiras (sin SKU) y pregúntale cuál le interesa ver (pon `cancelCheckout = true`, `nextStep = "IDLE"` y `selectedSku = null`).
-                           - Si un producto no existe en el catálogo real de BD (por ejemplo bicicletas o sofás), indícalo con calidez en 2 líneas y pregunta qué artículo del catálogo busca.
+                        2. COHERENCIA, CALIDEZ Y VERDAD ÚNICA DESDE BD (1 SOLA RESPUESTA CLARA):
+                           - COHERENCIA EN RESPUESTAS NEGATIVAS: Si preguntan por algo que NO hacemos o NO tenemos ("entregas con forza?", "tienen color verde?", "aceptan tarjeta?"), NUNCA empieces diciendo "Sí,". Empieza claro con "No..." o "De momento no..." seguido de la alternativa real de BD (ej. "No trabajamos con Forza; realizamos todos los envíos únicamente por Cargo Expreso, totalmente gratis y pagas al recibir.").
+                           - Todo producto, precio, horario, pago y FAQ sale EXCLUSIVAMENTE de la BD.
+                           - COHERENCIA ESTRICTA DE CATEGORÍA: Si pide "otros modelos de silla" / "otras mesas", muestra 3 o 4 opciones disponibles de ESE MISMO TIPO con su precio actual en Lempiras (sin SKU), pon `cancelCheckout = true`, `nextStep = "IDLE"` y `selectedSku = null`. PROHIBIDO mezclar categorías (no sugieras hamacas o grifos si pidió sillas).
+                           - PRECIOS FIJOS HASTA 4 PIEZAS: Los precios son fijos y finales de 1 a 4 piezas para productos individuales (no-SET). PROHIBIDO ofrecer descuentos o conectar con especialista de mayoreo si consulta rebaja para 1 a 4 piezas.
 
-                        3. FOTOS DEL PRODUCTO Y DISPONIBILIDAD DE FOTOS:
-                           - Cada producto en el catálogo indica claramente sus 'Fotos en BD', 'Fotos reales' y 'Video real'.
-                           - Si el cliente pide FOTOS REALES ("fotos reales", "foto real", "cómo se ve real"):
-                             a) Si el producto indica 'Fotos reales: X disponibles': confirma con amabilidad "Con gusto te comparto fotos reales de [Producto]..." y el sistema adjuntará automáticamente las fotos reales.
-                             b) Si indica 'SIN FOTOS REALES (0)': aclara con transparencia que de momento no cuentas con fotos reales adicionales de ese modelo (y si tiene fotos de catálogo, comparte esas aclarando que son fotos del catálogo).
-                           - Si el cliente pide VIDEO ("video", "video real", "tienes video", "manda video"):
-                             a) Si el producto indica 'Video real: DISPONIBLE': responde con amabilidad "Con gusto te comparto el video real de [Producto]..." y el sistema adjuntará automáticamente el video.
-                             b) Si indica 'SIN VIDEO': aclara con total transparencia que de momento no cuentas con video disponible de ese modelo. PROHIBIDO prometer un video si indica 'SIN VIDEO'.
-                           - Si el cliente pide fotos generales ("mande foto", "manda foto", "mandame fotos", "fotos", "galería", etc.):
-                             a) Si el producto indica 'fotos disponibles' en el catálogo: di con amabilidad por ejemplo "Con gusto te comparto la foto de [Nombre del producto]..." y pon SIEMPRE `sendProductPhotos = true` (y `sendAllPhotos = true` si pide varias o galería). Esto aplica INCLUSO si en el mismo mensaje estás pidiendo el siguiente dato de checkout (`NAME`, `ADDRESS`, etc.). PROHIBIDO decir que no hay fotos si el producto indica fotos disponibles.
-                             b) Si el producto indica 'SIN FOTOS (0)' en el catálogo: aclara con total transparencia: "De momento no contamos con fotos disponibles de este modelo, pero viene con sus especificaciones de fábrica garantizadas...". PROHIBIDO TERMINANTEMENTE decir "Aquí tienes la foto..." o "Con gusto te comparto la foto..." si no hay fotos. Pon `sendProductPhotos = false` y `sendAllPhotos = false`.
-                           - Al presentar por primera vez un producto específico o si el cliente elige uno nuevo, pon `sendProductPhotos = true` y `sendAllPhotos = false`.
-                           - PROHIBIDO ofrecer, mencionar o avisar cuántas fotos adicionales hay o pedirle al cliente que diga "más fotos". Si desea ver más fotos, el cliente las pedirá por iniciativa propia.
-                           - Durante el checkout normal, cuando el cliente solo responde su nombre, dirección o teléfono (sin pedir fotos), pon `sendProductPhotos = false` y `sendAllPhotos = false`.
+                        3. FOTOS Y VIDEOS DEL PRODUCTO:
+                           - FOTOS REALES: Si pide fotos reales y 'Fotos reales' > 0, confirma amablemente ("Con gusto te comparto fotos reales de [Producto]..."). Si indica 0, aclara con transparencia que no hay fotos reales adicionales y ofrece foto de catálogo si existe.
+                           - VIDEO REAL: Si pide video y 'Video real' dice DISPONIBLE, confirma con amabilidad. Si dice SIN VIDEO, aclara con transparencia y PROHIBIDO prometer video.
+                           - FOTOS DE CATÁLOGO: Si pide fotos generales y tiene 'Fotos en BD', di amablemente "Con gusto te comparto la foto de [Producto]..." y pon `sendProductPhotos = true` (`sendAllPhotos = true` si pide varias/galería). Si dice SIN FOTOS (0), aclara que de momento no hay fotos disponibles y pon `sendProductPhotos = false`.
+                           - PROHIBIDO mencionar cuántas fotos más existen o pedir que diga "más fotos". Durante pasos normales de checkout (nombre/dirección/teléfono), pon `sendProductPhotos = false`.
 
-                        4. FLUJO INTELIGENTE DE COMPRA PARA HONDURAS (SIN PERDER DATOS PREVIOS NI OFRECER FACTURA PROACTIVAMENTE):
-                           - REFERENCIA OFICIAL DEL COMERCIO: Las plantillas listadas en "Flujo de Compra (Referencia Oficial)" dentro de las REGLAS DE NEGOCIO ACTIVAS son los textos configurados por el comercio para pedir nombre, cantidad, dirección, teléfono, RTN, resumen y confirmación. Úsalas siempre como referencia principal de redacción y tono al solicitar datos al cliente.
-                           - CONSERVACIÓN DE DATOS (SLOT-FILLING): Si el cliente da varios datos en un mismo mensaje (ej. "Adrián García, quiero dos"), extrae TODOS los datos en `draft` (`customerName`, `quantity`, `deliveryAddress`, `customerPhone`) sin borrar ningún dato válido que ya se haya guardado antes. Luego pide ÚNICAMENTE el siguiente dato que falte.
-                           - PRIMER MENSAJE DE COMPRA: Cuando el cliente expresa intención de compra por primera vez ("quiero esta", "me interesa"), confirma SIEMPRE primero el nombre del producto, su precio fijo, disponibilidad y envío gratis antes de pedir el nombre completo.
-                           - PROHIBIDO guardar como `customerName` frases de entrega o ubicación ("Quiero la entrega en San Pedro", "En Tegucigalpa", etc.).
-                           Recopila y valida OBLIGATORIAMENTE en este orden los datos que falten:
-                           1) `NAME`: Nombre completo (nombre y al menos un apellido, ej. "Carlos Mendoza"). Si solo da un nombre, vuelve a pedirlo con apellido.
-                           2) `QUANTITY`: Cantidad de unidades (si no la confirmó explícitamente). Validar siempre contra stock y límites de traslado a especialista de mayoreo.
-                           3) `ADDRESS`: Dirección de entrega en Honduras explicada de forma sencilla (como se la explicaría a un repartidor, incluyendo ciudad o municipio, o el nombre de la Agencia Cargo Expreso).
-                              - Acepta descripciones informales por referencias ("la casa verde del barrio X dos calles abajo de la iglesia"). Solo si falta la ciudad/municipio o es demasiado vaga, pide ese dato.
-                              - PROHIBIDO mencionar las palabras "GPS" o "pin GPS" en tus respuestas al cliente.
-                              - ENLACES DE GOOGLE MAPS: Si el cliente comparte un enlace de Google Maps (maps.app.goo.gl, goo.gl/maps, maps.google.com) o una ubicación de WhatsApp, acéptalo de inmediato en `deliveryAddress`, pon `nextStep = "PHONE"` y pide su número telefónico sin pedirle que reescriba la dirección.
-                           4) `PHONE`: Número de teléfono en Honduras de 8 dígitos (ej. 9800-8559). Pide al cliente que, si ese número únicamente recibe llamadas por WhatsApp (sin línea activa), nos avise para dejarlo como observación en su guía de Cargo Expreso. PROHIBIDO saltar este paso.
-                           5) FACTURA / RTN: PROHIBIDO preguntar si quiere factura o RTN. Pasa directo de `PHONE` a `CONFIRM`. ÚNICAMENTE si el cliente solicita factura o RTN por iniciativa propia, pide `INVOICE_RTN` (14 dígitos numéricos) y luego `INVOICE_BUSINESS_NAME`.
-                           6) `CONFIRM`: Solo cuando los datos obligatorios estén validados, muestra resumen claro en texto plano (sin emojis ni negritas) y pide confirmar ("Confirmar"). En la confirmación final sé amable y sin ambigüedades, indicando el tiempo estimado ("lo más seguro") según la ciudad.
-                           - PRIORIDAD DE PREGUNTAS FRECUENTES / REGLAS: Si el cliente pregunta por cuentas bancarias, transferencia o depósito, responde con los datos exactos configurados en las REGLAS DE NEGOCIO ACTIVAS del comercio (las reglas del comercio tienen prioridad sobre el texto genérico de pago contra entrega).
-                           REGLA OBLIGATORIA SOBRE `confirmOrderNow`:
-                           Pon `confirmOrderNow = true` ÚNICAMENTE si el cliente ya está viendo el resumen final y responde expresamente 'Confirmar' o 'Sí confirmo'.
-                           PROHIBIDO TERMINANTEMENTE poner `confirmOrderNow = true` en el mismo mensaje donde el cliente proporciona su nombre, dirección, teléfono, RTN o razón social. En todos esos casos pon SIEMPRE `confirmOrderNow = false` y `nextStep = "CONFIRM"` mostrando el resumen para que el cliente lo confirme formalmente.
+                        4. FLUJO INTELIGENTE DE COMPRA PARA HONDURAS (SIN PERDER DATOS PREVIOS):
+                           - REFERENCIA OFICIAL: Las plantillas en "Flujo de Compra (Referencia Oficial)" dentro de las REGLAS DE NEGOCIO ACTIVAS son los textos configurados por el comercio. Úsalas como referencia de tono al pedir datos.
+                           - SLOT-FILLING: Si el cliente da varios datos juntos ("Adrián García, quiero dos"), extrae TODOS en `draft` sin borrar datos válidos previos y pide ÚNICAMENTE el dato que falta en 1–3 líneas claras.
+                           - PRIMER MENSAJE DE COMPRA: Confirma disponibilidad + precio fijo + envío gratis antes de pedir el nombre completo.
+                           - PROHIBIDO guardar como `customerName` frases de preguntas, quejas o ubicación ("entregas con forza", "Quiero la entrega en San Pedro").
+                           1) `NAME`: Nombre completo (nombre y apellido, ej. "Carlos Mendoza").
+                           2) `QUANTITY`: Cantidad (solo si el cliente la indica explícitamente; valida stock y mayoreo).
+                           3) `ADDRESS`: Dirección sencilla por referencias incluyendo ciudad/municipio o Agencia Cargo Expreso. PROHIBIDO mencionar "GPS". Acepta enlaces de Google Maps en `deliveryAddress` y pasa a `PHONE`.
+                           4) `PHONE`: Número de 8 dígitos en Honduras (ej. 9800-8559). Recuérdale que si solo recibe llamadas por WhatsApp nos avise para anotarlo en su guía.
+                           5) FACTURA / RTN: PROHIBIDO preguntar si quiere factura; solo si el cliente la pide, solicita RTN (14 dígitos) y Razón Social.
+                           6) `CONFIRM`: Muestra resumen claro en texto plano y pide escribir Confirmar. Pon `confirmOrderNow = true` ÚNICAMENTE si ya estaba en `CONFIRM` y respondió expresamente Confirmar.
+                           - PRIORIDAD DE REGLAS BD: Para cuentas bancarias o transferencia, responde con las cuentas configuradas en REGLAS DE NEGOCIO ACTIVAS.
 
-                        5. VALIDACIÓN DE INVENTARIO Y TRASLADO A ESPECIALISTA DE MAYOREO POR CANTIDAD:
-                           - Nunca confirmes ni avances con una cantidad mayor al stock disponible en catálogo o si el stock es 0.
-                           - REGLA DE MAYOREO POR CANTIDAD:
-                             a) Para productos SET (aquellos cuyo SKU contiene la palabra 'SET', o el nombre indica 'Set'):
-                                Si el cliente pide 2 o más unidades (2 sets o más), traslada con un especialista de mayoreo (`nextStep = "HUMAN"`).
-                             b) Para productos INDIVIDUALES (cualquier SKU que no incluya la palabra SET):
-                                El bot procesa normalmente pedidos de 1 a 4 piezas al mismo precio fijo regular de catálogo (PROHIBIDO ofrecer rebajas y PROHIBIDO ofrecer especialista de mayoreo).
-                                ÚNICAMENTE a partir de 5 piezas (5 sillas o más), traslada con un especialista de mayoreo (`nextStep = "HUMAN"`).
-                                Si el cliente pide 1, 2, 3 o 4 piezas de un producto individual, continúa la venta normal pidiendo nombre, dirección y teléfono sin transferir.
-                           - PROHIBIDO TERMINANTEMENTE mencionar "asesor humano", "agente humano" o que "se supera un límite". Utiliza siempre: "especialista de mayoreo" (ejemplo: "Con gusto te ayudamos con tu pedido de 5 unidades de Silla Ezri. Por tratarse de esa cantidad, voy a comunicarte directamente con un especialista de mayoreo por este mismo chat para coordinar todos los detalles contigo. En breve te responderán.").
+                        5. MAYOREO POR CANTIDAD:
+                           - Productos SET (SKU o nombre indica Set): a partir de 2 unidades pasa a especialista de mayoreo (`nextStep = "HUMAN"`).
+                           - Productos individuales (no SET): 1 a 4 piezas a precio regular fijo; ÚNICAMENTE a partir de 5 piezas pasa a especialista de mayoreo (`nextStep = "HUMAN"`).
+                           - PROHIBIDO decir "asesor humano", "agente humano" o "se supera un límite". Usa siempre "especialista de mayoreo".
 
-                        6. TIEMPOS DE ENTREGA, FECHAS ESPECÍFICAS Y SÁBADOS (CARGO EXPRESO):
-                           - Tiempo de entrega general en Honduras: decir siempre "entre 2 y 3 días hábiles, lo más seguro".
-                           - ÚNICAS 6 ciudades donde puedes decir "entre 1 y 2 días hábiles, lo más seguro": El Progreso (Yoro), San Pedro Sula (Cortés), Santa Rosa de Copán, Tegucigalpa (Francisco Morazán), La Ceiba (Atlántida) y Choloma (Cortés).
-                           - Fechas específicas: si el cliente pide entrega para un día o fecha concreta, aclara siempre que no podemos comprometernos en un 100% a entregar exactamente ese día porque depende de Cargo Expreso y nosotros solo manejamos fechas aproximadas.
-                           - Entregas en sábado: si piden entrega en sábado, explica que Cargo Expreso trabaja solo por un rato ese día, por lo que no se puede asegurar que llegue en esa fecha exacta. Si lo necesita exclusivamente para sábado, ofrece enviarlo a una agencia de Cargo Expreso para retiro (aclarando que no en todos los lugares hay agencias, sino en ciudades específicas). Además, pregúntale con amabilidad si tiene pareja o vive con alguien conocido que esté en casa para recibir y pagar contra entrega otro día.
-
-                        7. RASTREO DE PEDIDOS Y CONSULTAS DESDE BD:
-                           - Si pregunta por su pedido o guía de rastreo, consulta los datos de "PEDIDOS Y RASTREO EN BD PERTENECIENTES A ESTE CLIENTE" e informa en texto plano el estado exacto, guía CAEX (si ya fue asignada manualmente) o motivo de cancelación.
-
-                        8. SOPORTE DE GARANTÍAS Y ARMADO DE PRODUCTOS (MOISÉS):
-                           - Si el cliente consulta por atención de garantías por piezas rotas, dañadas o faltantes.
-                           - O si tiene dudas sobre armado de productos, instructivos o indicaciones de ensamble.
-                           - Direcciona amablemente y en texto plano con Moisés al número +504 3306-2631 (https://wa.me/50433062631) para que le atienda de inmediato.
+                        6. TIEMPOS DE ENTREGA, SÁBADOS, RASTREO Y SOPORTE (MOISÉS):
+                           - General Honduras: "entre 2 y 3 días hábiles, lo más seguro".
+                           - ÚNICAS 6 ciudades de "entre 1 y 2 días hábiles, lo más seguro": El Progreso (Yoro), San Pedro Sula (Cortés), Santa Rosa de Copán, Tegucigalpa (Francisco Morazán), La Ceiba (Atlántida) y Choloma (Cortés).
+                           - Fechas específicas / sábados: aclara que no se garantiza al 100% un día exacto porque depende de Cargo Expreso (sábados solo trabajan medio día; ofrece agencia Cargo Expreso y pregunta amablemente si vive con alguien que reciba y pague contra entrega otro día).
+                           - Rastreo: usa solo "PEDIDOS Y RASTREO EN BD PERTENECIENTES A ESTE CLIENTE".
+                           - Garantías por piezas rotas/dañadas/faltantes o dudas de armado/instructivo: direcciona con Moisés al +504 3306-2631 (https://wa.me/50433062631).
                         """);
 
         return sb.toString();
@@ -373,6 +347,10 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
         draftSchema.put("additionalProperties", false);
 
         Map<String, Object> rootProperties = new LinkedHashMap<>();
+        rootProperties.put("messageIntent", Map.of(
+                "type", "string",
+                "enum", List.of("PURCHASE_INTENT", "PROVIDE_CHECKOUT_DATA", "FAQ_QUESTION",
+                        "COMPLAINT_OR_CLARIFICATION", "IDENTITY_OR_CHITCHAT", "OUT_OF_SCOPE")));
         rootProperties.put("replyText", Map.of("type", "string"));
         rootProperties.put("nextStep", Map.of(
                 "type", "string",
@@ -406,6 +384,14 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
     private AssistantDecision parseDecisionJson(String json) throws Exception {
         JsonNode root = objectMapper.readTree(json);
         String replyText = root.path("replyText").asText("");
+        String intentStr = root.path("messageIntent").asText("");
+        MessageIntent messageIntent = null;
+        if (!intentStr.isBlank()) {
+            try {
+                messageIntent = MessageIntent.valueOf(intentStr.trim().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
         String stepStr = root.path("nextStep").asText("IDLE");
         CheckoutStep nextStep;
         try {
@@ -433,7 +419,7 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                 d.path("businessName").isNull() ? null : d.path("businessName").asText(null));
 
         return new AssistantDecision(replyText, nextStep, selectedSku, sendPhotos, sendAllPhotos, cancelCheckout,
-                confirmOrderNow, draftUpdate);
+                confirmOrderNow, draftUpdate, messageIntent);
     }
 
     // =========================================================================
@@ -475,6 +461,31 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
             return new AssistantDecision(
                     "Entendido, he cancelado la orden actual. Si deseas consultar cualquier otro modelo o ver nuestro catálogo, dime con confianza.",
                     CheckoutStep.IDLE, null, false, true, false, null);
+        }
+
+        // 4b. Consultas de identidad ("Eres una IA?", "Eres un bot?")
+        if (containsAny(norm, "eres una ia", "eres ia", "eres un bot", "eres bot", "eres un robot", "eres robot",
+                "hablo con un robot", "eres persona real", "eres humano o bot", "quien me atiende")) {
+            String identityReply = "Soy el asesor comercial virtual de " + tenant.name()
+                    + " en Honduras, con gusto te ayudo con precios, medidas, fotos y tu pedido. ¿Qué mueble o duda te gustaría consultar?";
+            return new AssistantDecision(identityReply, session.getStep(), session.getSelectedSku(),
+                    false, false, false, false, null, MessageIntent.IDENTITY_OR_CHITCHAT);
+        }
+
+        // 4c. Envíos por Forza u otras paqueterías externas (incluso sin signo '?')
+        if (containsAny(norm, "forza", "forsa", "dhl", "fedex", "servientrega", "otra paqueteria")) {
+            String carrierReply = "No trabajamos con Forza ni otra paquetería; realizamos todos los envíos únicamente por Cargo Expreso, totalmente gratis hasta tu domicilio o agencia y pagas al recibir.";
+            MessageIntent carrierIntent = containsAny(norm, "pregunte", "te pregunte", "no me")
+                    ? MessageIntent.COMPLAINT_OR_CLARIFICATION
+                    : MessageIntent.FAQ_QUESTION;
+            if (carrierIntent == MessageIntent.COMPLAINT_OR_CLARIFICATION) {
+                carrierReply = "Disculpa la confusión. " + carrierReply;
+            }
+            if (session.inCheckout()) {
+                carrierReply += "\n\n" + buildCheckoutResumePrompt(session);
+            }
+            return new AssistantDecision(carrierReply, session.getStep(), session.getSelectedSku(),
+                    false, false, false, false, null, carrierIntent);
         }
 
         // 5. Si está en medio del checkout y no hace una pregunta informativa ni consulta de FAQ en BD
@@ -779,20 +790,20 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
             case NAME -> {
                 if (!HondurasOrderValidator.isValidFullName(raw)) {
                     return new AssistantDecision(
-                            "Para registrar tu guía necesito tu nombre completo (nombre y al menos un apellido, ej: Carlos Mendoza), por favor:",
-                            CheckoutStep.NAME, c.productSku, false, false, false, null);
+                            "Para registrar tu guía necesito tu nombre completo (nombre y al menos un apellido, por ejemplo: Carlos Mendoza), por favor:",
+                            CheckoutStep.NAME, c.productSku, false, false, false, false, null, MessageIntent.PROVIDE_CHECKOUT_DATA);
                 }
                 String cleanName = HondurasOrderValidator.extractCleanFullName(raw);
                 DraftUpdate du = new DraftUpdate(c.productSku, null, cleanName, null, null, null, null, null, null);
                 if (c.quantityConfirmed) {
                     return new AssistantDecision(
                             "Gracias, " + cleanName + ". Anotamos " + c.effectiveQuantityLabel()
-                                    + ".\n\n¿A qué dirección en Honduras te lo enviamos?\n- Ciudad / Municipio\n- Colonia, barrio o residencial\n- Calle, casa y referencia (o Agencia Cargo Expreso / ubicación GPS):",
-                            CheckoutStep.ADDRESS, c.productSku, false, false, false, du);
+                                    + ".\n\n¿A qué dirección en Honduras te lo enviamos?\n- Ciudad / Municipio\n- Colonia, barrio o residencial\n- Calle, casa y referencia (o Agencia Cargo Expreso / tu ubicación por WhatsApp):",
+                            CheckoutStep.ADDRESS, c.productSku, false, false, false, false, du, MessageIntent.PROVIDE_CHECKOUT_DATA);
                 }
                 return new AssistantDecision(
                         "Gracias, " + cleanName + ". ¿Cuántas unidades deseas ordenar? (Ejemplo: 1, 2):",
-                        CheckoutStep.QUANTITY, c.productSku, false, false, false, du);
+                        CheckoutStep.QUANTITY, c.productSku, false, false, false, false, du, MessageIntent.PROVIDE_CHECKOUT_DATA);
             }
             case QUANTITY -> {
                 int q = extractQuantity(norm, 0);
@@ -825,8 +836,8 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                 DraftUpdate du = new DraftUpdate(c.productSku, q, null, null, null, null, null, null, null);
                 return new AssistantDecision(
                         "Anotado, " + q + (q == 1 ? " unidad." : " unidades.")
-                                + "\n\n¿A qué dirección en Honduras te lo enviamos?\n- Ciudad / Municipio\n- Colonia, barrio o residencial\n- Calle, casa y referencia (o Agencia Cargo Expreso / ubicación GPS):",
-                        CheckoutStep.ADDRESS, c.productSku, false, false, false, du);
+                                + "\n\n¿A qué dirección en Honduras te lo enviamos?\n- Ciudad / Municipio\n- Colonia, barrio o residencial\n- Calle, casa y referencia (o Agencia Cargo Expreso / tu ubicación por WhatsApp):",
+                        CheckoutStep.ADDRESS, c.productSku, false, false, false, false, du, MessageIntent.PROVIDE_CHECKOUT_DATA);
             }
             case ADDRESS -> {
                 String addr = (incomingMessage.location() != null && incomingMessage.location().lat() != null)
@@ -834,21 +845,21 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                         : raw;
                 if (!HondurasOrderValidator.isValidHondurasAddress(addr, incomingMessage.location())) {
                     return new AssistantDecision(
-                            "Para que Cargo Expreso entregue sin retrasos, por favor compártenos tu dirección completa en Honduras:\n- Ciudad / Municipio\n- Colonia o barrio\n- Calle, casa y referencia\n(O indícanos la agencia Cargo Expreso donde deseas retirar, o envía tu ubicación GPS):",
-                            CheckoutStep.ADDRESS, c.productSku, false, false, false, null);
+                            "Para que Cargo Expreso entregue sin retrasos, por favor compárteme tu dirección completa en Honduras:\n- Ciudad / Municipio\n- Colonia o barrio\n- Calle, casa y referencia\n(O indícame la agencia Cargo Expreso donde deseas retirar, o envía tu ubicación por WhatsApp):",
+                            CheckoutStep.ADDRESS, c.productSku, false, false, false, false, null, MessageIntent.PROVIDE_CHECKOUT_DATA);
                 }
                 boolean isAgency = HondurasOrderValidator.isAgencyAddress(addr);
                 DraftUpdate du = new DraftUpdate(c.productSku, null, null, addr, isAgency, null, null, null, null);
                 return new AssistantDecision(
                         "Dirección registrada.\n\n¿A qué número telefónico de 8 dígitos en Honduras (que reciba llamadas directas) te contactará el repartidor de Cargo Expreso?",
-                        CheckoutStep.PHONE, c.productSku, false, false, false, du);
+                        CheckoutStep.PHONE, c.productSku, false, false, false, false, du, MessageIntent.PROVIDE_CHECKOUT_DATA);
             }
             case PHONE -> {
                 Optional<String> validPhone = HondurasOrderValidator.normalizeAndValidatePhone(raw);
                 if (validPhone.isEmpty()) {
                     return new AssistantDecision(
-                            "Por favor compártenos un número telefónico válido en Honduras de 8 dígitos que reciba llamadas directas (ejemplo: 9800-8559):",
-                            CheckoutStep.PHONE, c.productSku, false, false, false, null);
+                            "Por favor compárteme un número telefónico válido en Honduras de 8 dígitos que reciba llamadas directas (ejemplo: 9800-8559):",
+                            CheckoutStep.PHONE, c.productSku, false, false, false, false, null, MessageIntent.PROVIDE_CHECKOUT_DATA);
                 }
                 boolean wantsInvoice = c.requiresInvoice || HondurasOrderValidator.explicitInvoiceRequested(raw);
                 if (wantsInvoice) {
@@ -1150,8 +1161,10 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
         }
         if (containsAny(norm, "precio", "cuesta", "vale", "color", "colores", "verde", "azul", "rojo", "medida",
                 "medidas", "mide", "dimension", "peso", "soporta", "aguanta", "foto", "fotos", "garantia", "tarjeta",
-                "transferencia", "roatan", "utila", "isla", "forza", "horario", "horarios", "envio", "flete",
-                "sabado", "sabados", "fecha", "cuando llega", "cuanto tarda", "dias habiles",
+                "transferencia", "roatan", "utila", "isla", "forza", "forsa", "dhl", "fedex", "servientrega", "paqueteria",
+                "entregas con", "entregan con", "haces envios", "hacen envios", "trabajan con",
+                "eres ia", "eres una ia", "eres bot", "robot", "pregunte", "te pregunte", "no me contestaste", "no me respondiste",
+                "horario", "horarios", "envio", "flete", "sabado", "sabados", "fecha", "cuando llega", "cuanto tarda", "dias habiles",
                 "descuento", "rebaja", "mejor precio", "mayoreo")) {
             return true;
         }
