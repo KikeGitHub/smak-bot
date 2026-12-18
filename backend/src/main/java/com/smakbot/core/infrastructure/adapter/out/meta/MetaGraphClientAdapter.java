@@ -120,12 +120,15 @@ public class MetaGraphClientAdapter implements NotificationSenderPort {
         try {
             String url = String.format("%s/%s/messages", graphBaseUrl, config.phoneNumberId());
 
+            Map<String, Object> imagePayload = (formattedCaption != null && !formattedCaption.isBlank())
+                    ? Map.of("link", imageUrl, "caption", formattedCaption)
+                    : Map.of("link", imageUrl);
             Map<String, Object> payload = Map.of(
                     "messaging_product", "whatsapp",
                     "recipient_type", "individual",
                     "to", recipient,
                     "type", "image",
-                    "image", Map.of("link", imageUrl, "caption", formattedCaption)
+                    "image", imagePayload
             );
 
             restClient.post()

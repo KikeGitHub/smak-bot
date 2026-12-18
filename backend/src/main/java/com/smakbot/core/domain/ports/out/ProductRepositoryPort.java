@@ -12,6 +12,12 @@ public interface ProductRepositoryPort {
 
     Optional<Product> findById(UUID id);
 
+    Optional<Product> findFreshBySku(String tenantId, String sku);
+
+    boolean tryDecrementStock(String tenantId, UUID productId, int quantity);
+
+    void restoreStock(String tenantId, UUID productId, int quantity);
+
     boolean existsBySku(String tenantId, String sku);
 
     Product save(Product product);

@@ -18,7 +18,10 @@ import com.smakbot.core.infrastructure.persistence.repository.SpringDataCampaign
 import com.smakbot.core.infrastructure.persistence.repository.SpringDataSynonymRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.text.Normalizer;
@@ -63,6 +66,12 @@ public class SalesEngineService implements ProcessMessageUseCase {
     private final SpringDataCampaignRepository campaignRepo;
     private final SpringDataSynonymRepository synonymRepo;
     private final CheckoutPromptService checkoutPromptService;
+    private PlatformTransactionManager transactionManager;
+
+    @Autowired(required = false)
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        this.transactionManager = transactionManager;
+    }
 
     @Autowired
     public SalesEngineService(
@@ -205,11 +214,16 @@ public class SalesEngineService implements ProcessMessageUseCase {
         }
         String expandedNormText = expandWithDbSynonyms(normText, activeRules);
 
+        boolean mediaRequestBeforeRules = isRealPhotosQuery(normText) || isVideoQuery(normText)
+                || isRealPhotosFollowUp(normText, session, null) || isRealVideoFollowUp(normText, session, null);
+
         // 6b. Capa BD-Primero: si coincide con una Pregunta/Regla exacta en BD (bot_rules), responder homologado sin pasar por GPT
         // y si hay checkout activo, continuar sin cortar la captura de nombre/dirección/teléfono.
-        Optional<BotReply> dbRuleReply = tryMatchDbFaqRule(
-                tenantId, session, prevStep, catalog, activeRules, rawText, normText, expandedNormText, effectiveLocation
-        );
+        Optional<BotReply> dbRuleReply = mediaRequestBeforeRules
+                ? Optional.empty()
+                : tryMatchDbFaqRule(
+                        tenantId, session, prevStep, catalog, activeRules, rawText, normText, expandedNormText, effectiveLocation
+                );
         if (dbRuleReply.isPresent()) {
             session.addTurn("user", rawText);
             session.addTurn("assistant", dbRuleReply.get().text());
@@ -241,8 +255,14 @@ public class SalesEngineService implements ProcessMessageUseCase {
         );
 
         // 8. Sincronizar SKU seleccionado y categoría en la sesión
+        boolean preserveProductForMedia = isRealPhotosQuery(normText)
+                || isVideoQuery(normText)
+                || isRealPhotosFollowUp(normText, session, decision.replyText())
+                || isRealVideoFollowUp(normText, session, decision.replyText())
+                || isPhotoQuery(normText);
         Product selectedProduct;
-        if (decision.cancelCheckout() && (decision.selectedSku() == null || decision.selectedSku().isBlank())) {
+        if (decision.cancelCheckout() && !preserveProductForMedia
+                && (decision.selectedSku() == null || decision.selectedSku().isBlank())) {
             selectedProduct = null;
             session.setSelectedSku(null);
         } else {
@@ -290,7 +310,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
 
         // 9. Sincronizar borrador y aplicar VALIDACIÓN SECUENCIAL ESTRICTA HONDURAS
         CheckoutStep nextStep = decision.nextStep() != null ? decision.nextStep() : CheckoutStep.IDLE;
-        if (decision.cancelCheckout()) {
+        if (decision.cancelCheckout() && !preserveProductForMedia) {
             session.setCheckout(null);
             if (nextStep.isCheckout()) {
                 nextStep = CheckoutStep.IDLE;
@@ -359,10 +379,11 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 draft = ensureDraftForConfirmation(session, prevStep, decision.draftUpdate(), selectedProduct, catalog, tenant, rawText, effectiveLocation);
             }
             if (draft != null) {
-                Product prodForDraft = resolveProductBySku(draft.productSku, catalog).orElse(selectedProduct);
+                Product cachedDraftProd = resolveProductBySku(draft.productSku, catalog).orElse(selectedProduct);
+                Product prodForDraft = resolveFreshProductFromDb(tenantId, draft.productSku, cachedDraftProd);
                 int handoverLimit = HondurasDeliveryPolicy.humanHandoverThreshold(prodForDraft, catalog);
 
-                // 1. Validar inventario en tiempo real (nunca vender más unidades que el stock real en BD)
+                // 1. Validar inventario en tiempo real directo desde PostgreSQL (nunca decidir compra con caché Redis)
                 if (prodForDraft != null && (draft.quantity > prodForDraft.stock() || prodForDraft.stock() <= 0)) {
                     allowConfirmNow = false;
                     if (prodForDraft.stock() <= 0) {
@@ -494,20 +515,25 @@ public class SalesEngineService implements ProcessMessageUseCase {
             }
         }
 
-        // 10. Confirmación formal e inserción en BD con datos completos de auditoría y descuento de inventario
+        // 10. Confirmación formal e inserción en BD con descuento atómico transaccional de inventario
         Order confirmedOrder = null;
         if (allowConfirmNow) {
             CheckoutDraft draft = session.getCheckout();
             if (draft != null && computeNextPendingStep(draft, selectedProduct) == CheckoutStep.CONFIRM) {
-                Product currentProd = resolveProductBySku(draft.productSku, catalog).orElse(selectedProduct);
+                Product cachedCandidate = resolveProductBySku(draft.productSku, catalog).orElse(selectedProduct);
+                List<OrderStockItem> orderStockItems = resolveOrderStockItemsFromDb(tenantId, draft, cachedCandidate);
+                Product currentProd = !orderStockItems.isEmpty()
+                        ? orderStockItems.get(0).product()
+                        : resolveFreshProductFromDb(tenantId, draft.productSku, cachedCandidate);
+
                 int handoverLimit = HondurasDeliveryPolicy.humanHandoverThreshold(currentProd, catalog);
-                if (currentProd != null && currentProd.stock() <= 0) {
-                    replyText = "Lo sentimos, el modelo " + currentProd.name()
-                            + " se encuentra temporalmente agotado. ¿Te gustaría ver otro modelo similar?";
+                if (currentProd == null || currentProd.stock() <= 0) {
+                    String modelName = currentProd != null ? currentProd.name() : (draft.productName != null ? draft.productName : "ese producto");
+                    replyText = buildSoldOutOnConfirmationReply(modelName, currentProd != null ? currentProd : cachedCandidate, catalog);
                     session.setStep(CheckoutStep.IDLE);
                     session.setCheckout(null);
                     nextStep = CheckoutStep.IDLE;
-                } else if (currentProd != null && draft.quantity > currentProd.stock()) {
+                } else if (draft.quantity > currentProd.stock()) {
                     replyText = "De momento solo nos quedan " + currentProd.stock()
                             + (currentProd.stock() == 1 ? " unidad disponible" : " unidades disponibles")
                             + " de " + currentProd.name() + ".\n\n¿Confirmamos tu orden por "
@@ -517,61 +543,53 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     draft.recalculate();
                     session.setStep(CheckoutStep.CONFIRM);
                     nextStep = CheckoutStep.CONFIRM;
-                } else if (currentProd != null && draft.quantity >= handoverLimit) {
+                } else if (draft.quantity >= handoverLimit) {
                     session.setSelectedSku(currentProd.sku());
                     session.setCheckout(null);
                     session.handoverToHuman();
                     nextStep = CheckoutStep.HUMAN;
                     replyText = HondurasDeliveryPolicy.buildHumanHandoverForQuantityReply(currentProd, draft.quantity);
                 } else {
-                    if (!draft.requiresInvoice && (draft.rtn == null || draft.rtn.isBlank())) {
-                        draft.rtn = "Consumidor Final (Sin RTN)";
-                    }
-                    if (draft.orderNumber == null || draft.orderNumber.isBlank() || orderRepo.existsByOrderNumber(draft.orderNumber)) {
-                        draft.orderNumber = generateOrderNumber(tenant);
-                    }
-                    Order orderToSave = Order.fromDraft(
-                            tenantId,
-                            draft,
-                            msg.channel() != null ? msg.channel().name() : "WEB",
-                            msg.customerId(),
-                            msg.clientIp()
-                    );
-                    confirmedOrder = orderRepo.save(orderToSave);
+                    try {
+                        confirmedOrder = confirmOrderWithAtomicStock(tenantId, tenant, draft, msg, orderStockItems);
+                        session.completeCheckout(confirmedOrder.orderNumber());
+                        nextStep = CheckoutStep.IDLE;
 
-                    if (currentProd != null) {
-                        int remainingStock = Math.max(0, currentProd.stock() - draft.quantity);
-                        Product updatedProd = currentProd.withStock(remainingStock);
-                        productRepo.save(updatedProd);
+                        String finalWindow = HondurasDeliveryPolicy.estimateDeliveryWindow(confirmedOrder.deliveryAddress());
+                        String finalWaNote = confirmedOrder.whatsappOnly() ? " (Solo llamadas por WhatsApp)" : "";
+                        String defaultFinal = HondurasDeliveryPolicy.buildFinalOrderConfirmation(
+                                draft.effectiveRecipient(),
+                                confirmedOrder.orderNumber(),
+                                draft.effectiveQuantityLabel(),
+                                draft.productName,
+                                confirmedOrder.total(),
+                                confirmedOrder.deliveryAddress(),
+                                confirmedOrder.customerPhone()
+                        );
+                        replyText = renderCheckoutPrompt(tenantId, CheckoutPromptService.FINAL_CONFIRMATION,
+                                Map.of(
+                                        "nombre", draft.effectiveRecipient(),
+                                        "orden", confirmedOrder.orderNumber(),
+                                        "cantidad", draft.effectiveQuantityLabel(),
+                                        "producto", draft.productName != null ? draft.productName : "",
+                                        "total", Money.lempiras(confirmedOrder.total()),
+                                        "direccion", confirmedOrder.deliveryAddress() != null ? confirmedOrder.deliveryAddress() : "",
+                                        "telefono", confirmedOrder.customerPhone() != null ? confirmedOrder.customerPhone() : "",
+                                        "nota_whatsapp", finalWaNote,
+                                        "ventana", finalWindow
+                                ),
+                                defaultFinal);
+                    } catch (InsufficientStockException soldOutEx) {
+                        confirmedOrder = null;
+                        session.setStep(CheckoutStep.IDLE);
+                        session.setCheckout(null);
+                        nextStep = CheckoutStep.IDLE;
+                        replyText = buildSoldOutOnConfirmationReply(
+                                soldOutEx.getProductName(),
+                                currentProd,
+                                catalog
+                        );
                     }
-
-                    session.completeCheckout(confirmedOrder.orderNumber());
-                    nextStep = CheckoutStep.IDLE;
-
-                    String finalWindow = HondurasDeliveryPolicy.estimateDeliveryWindow(confirmedOrder.deliveryAddress());
-                    String finalWaNote = confirmedOrder.whatsappOnly() ? " (Solo llamadas por WhatsApp)" : "";
-                    String defaultFinal = HondurasDeliveryPolicy.buildFinalOrderConfirmation(
-                            draft.effectiveRecipient(),
-                            confirmedOrder.orderNumber(),
-                            draft.effectiveQuantityLabel(),
-                            draft.productName,
-                            confirmedOrder.total(),
-                            confirmedOrder.deliveryAddress(),
-                            confirmedOrder.customerPhone()
-                    );
-                    replyText = renderCheckoutPrompt(tenantId, CheckoutPromptService.FINAL_CONFIRMATION,
-                            Map.of(
-                                    "nombre", draft.effectiveRecipient(),
-                                    "orden", confirmedOrder.orderNumber(),
-                                    "cantidad", draft.effectiveQuantityLabel(),
-                                    "producto", draft.productName != null ? draft.productName : "",
-                                    "total", Money.lempiras(confirmedOrder.total()),
-                                    "direccion", confirmedOrder.deliveryAddress() != null ? confirmedOrder.deliveryAddress() : "",
-                                    "telefono", confirmedOrder.customerPhone() != null ? confirmedOrder.customerPhone() : "",
-                                    "nota_whatsapp", finalWaNote,
-                                    "ventana", finalWindow
-                            ),
-                            defaultFinal);
                 }
             }
         }
@@ -636,25 +654,31 @@ public class SalesEngineService implements ProcessMessageUseCase {
         // Sanitización suprema: sin emojis, sin negritas/asteriscos, sin "Fíjate que", sin SKUs
         replyText = HondurasDeliveryPolicy.sanitizeCustomerReply(replyText);
 
-        // 11. Registrar turno en historial conversacional (16 turnos)
-        String userTurnText = !rawText.isBlank()
-                ? rawText
-                : (effectiveLocation != null ? "[Ubicación GPS: " + effectiveLocation.resolvedAddress() + "]" : "");
-        session.addTurn("user", userTurnText);
-        session.addTurn("assistant", replyText);
-        sessionRepo.save(session);
+        // Consultar directamente la ficha fresca en PostgreSQL para validar fotos reales y video real actualizados
+        if (selectedProduct != null) {
+            selectedProduct = resolveFreshProductFromDb(tenantId, selectedProduct.sku(), selectedProduct);
+        }
 
-        // 12. Selección de imágenes de catálogo, fotos reales (máx. 3) y video real (máx. 1)
-        boolean clientAskedForRealVideo = isVideoQuery(normText);
-        boolean clientAskedForRealPhotos = isRealPhotosQuery(normText);
+        // 11. Selección de imágenes de catálogo, fotos reales (máx. 3) y video real (máx. 1)
+        boolean clientAskedForRealVideo = isVideoQuery(normText)
+                || isRealVideoFollowUp(normText, session, replyText);
+        boolean clientAskedForRealPhotos = isRealPhotosQuery(normText)
+                || isRealPhotosFollowUp(normText, session, replyText);
         boolean clientAskedForPhotos = isPhotoQuery(normText);
-        boolean botMentionsSendingPhoto = replyText.toLowerCase().contains("aqui tienes la foto")
-                || replyText.toLowerCase().contains("aquí tienes la foto")
-                || replyText.toLowerCase().contains("te comparto la foto")
-                || replyText.toLowerCase().contains("aqui estan las fotos")
-                || replyText.toLowerCase().contains("aquí están las fotos")
-                || replyText.toLowerCase().contains("aqui te muestro la foto")
-                || replyText.toLowerCase().contains("aquí te muestro la foto");
+        boolean botMentionsSendingPhoto = containsPhotoSendPhrase(replyText);
+
+        // Si el propio LLM respondió ofreciendo/compartiendo fotos reales (p. ej. tras follow-up), activar flujo de fotos reales
+        if (!clientAskedForRealPhotos && !clientAskedForRealVideo && selectedProduct != null) {
+            String lowerPre = replyText.toLowerCase();
+            boolean replyClaimsRealPhotos = (lowerPre.contains("fotos reales") || lowerPre.contains("foto real")
+                    || lowerPre.contains("imagenes reales") || lowerPre.contains("imágenes reales"))
+                    && !lowerPre.contains("no contamos con fotos reales")
+                    && !lowerPre.contains("no tenemos fotos reales")
+                    && !lowerPre.contains("no hay fotos reales");
+            if (replyClaimsRealPhotos && (decision.sendProductPhotos() || clientAskedForPhotos || isMediaFollowUpAck(normText))) {
+                clientAskedForRealPhotos = true;
+            }
+        }
 
         boolean hasCatalogImages = selectedProduct != null && selectedProduct.images() != null && !selectedProduct.images().isEmpty();
         boolean hasRealImages = selectedProduct != null && selectedProduct.hasRealImages();
@@ -664,19 +688,37 @@ public class SalesEngineService implements ProcessMessageUseCase {
         String videoToSend = null;
         String prodLabel = selectedProduct != null ? selectedProduct.name() : "este modelo";
 
-        // 12a. Video real solicitado explícitamente
-        if (clientAskedForRealVideo) {
+        if (selectedProduct == null && (clientAskedForRealPhotos || clientAskedForRealVideo)) {
+            String lowerNoProd = replyText.toLowerCase();
+            if (!lowerNoProd.contains("que producto") && !lowerNoProd.contains("qué producto")
+                    && !lowerNoProd.contains("que modelo") && !lowerNoProd.contains("qué modelo")
+                    && !lowerNoProd.contains("cual mueble") && !lowerNoProd.contains("cuál mueble")) {
+                replyText = "¿De qué mueble o modelo te gustaría ver "
+                        + (clientAskedForRealVideo ? "el video real" : "fotos reales")
+                        + "? Indícame el nombre del producto y reviso enseguida.";
+            }
+        }
+
+        // 12a. Video real solicitado explícitamente (o por seguimiento)
+        if (clientAskedForRealVideo && selectedProduct != null) {
             if (hasRealVideo) {
                 videoToSend = selectedProduct.realVideoUrl();
-                if (replyText.toLowerCase().contains("no contamos con video") || replyText.toLowerCase().contains("no tenemos video") || replyText.toLowerCase().contains("sin video")) {
+                String lowerVid = replyText.toLowerCase();
+                if (lowerVid.contains("no contamos con video") || lowerVid.contains("no tenemos video")
+                        || lowerVid.contains("no hay video") || lowerVid.contains("sin video")) {
                     replyText = "Con gusto te comparto el video real de " + prodLabel + ".";
-                } else if (!replyText.toLowerCase().contains("video")) {
+                } else if (!lowerVid.contains("video")) {
                     replyText = "Con gusto te comparto el video real de " + prodLabel + ".\n\n" + replyText;
                 }
             } else {
                 String noVideoNotice = "De momento no contamos con video disponible de " + prodLabel + ".";
-                if (!replyText.toLowerCase().contains("no contamos con video") && !replyText.toLowerCase().contains("no tenemos video")) {
-                    replyText = noVideoNotice + (hasRealImages ? " Te comparto nuestras fotos reales del producto." : (hasCatalogImages ? " Te comparto una foto de catálogo del producto." : ""));
+                String lowerVid = replyText.toLowerCase();
+                if (!lowerVid.contains("no contamos con video") && !lowerVid.contains("no tenemos video")) {
+                    replyText = noVideoNotice
+                            + (!clientAskedForRealPhotos
+                                ? (hasRealImages ? " Te comparto nuestras fotos reales del producto."
+                                    : (hasCatalogImages ? " Te comparto una foto de catálogo del producto." : ""))
+                                : "");
                 }
                 if (hasRealImages && !clientAskedForRealPhotos) {
                     imagesToSend = selectedProduct.firstRealImages(3);
@@ -686,29 +728,61 @@ public class SalesEngineService implements ProcessMessageUseCase {
             }
         }
 
-        // 12b. Fotos reales solicitadas explícitamente
-        if (clientAskedForRealPhotos) {
+        // 12b. Fotos reales solicitadas explícitamente (o por seguimiento)
+        if (clientAskedForRealPhotos && selectedProduct != null) {
             if (hasRealImages) {
                 imagesToSend = selectedProduct.firstRealImages(3);
+                String realConfirm = "Con gusto te comparto " + (imagesToSend.size() > 1 ? "las fotos reales" : "la foto real")
+                        + " de " + prodLabel + ".";
                 String lowerReply = replyText.toLowerCase();
-                if (lowerReply.contains("no contamos con fotos reales") || lowerReply.contains("no hay fotos reales")
-                        || lowerReply.contains("no contamos con fotos") || lowerReply.contains("no hay fotos")) {
-                    replyText = "Con gusto te comparto " + (imagesToSend.size() > 1 ? "las fotos reales" : "la foto real") + " de " + prodLabel + ".";
+                boolean falseNegative = lowerReply.contains("no contamos con fotos reales")
+                        || lowerReply.contains("no tenemos fotos reales")
+                        || lowerReply.contains("no hay fotos reales")
+                        || lowerReply.contains("no contamos con fotos")
+                        || lowerReply.contains("no tenemos fotos")
+                        || lowerReply.contains("no hay fotos");
+                if (clientAskedForRealVideo && !hasRealVideo) {
+                    replyText = replyText + "\n\n" + realConfirm;
+                } else if (falseNegative) {
+                    replyText = realConfirm;
                 } else if (!lowerReply.contains("real")) {
-                    replyText = "Con gusto te comparto " + (imagesToSend.size() > 1 ? "las fotos reales" : "la foto real") + " de " + prodLabel + ".";
+                    replyText = session.inCheckout() ? (realConfirm + "\n\n" + replyText) : realConfirm;
+                } else {
+                    boolean teaserWithoutShare = lowerReply.contains("disponibles")
+                            && !lowerReply.contains("comparto")
+                            && !lowerReply.contains("aqui tienes")
+                            && !lowerReply.contains("aquí tienes");
+                    if (teaserWithoutShare) {
+                        replyText = realConfirm;
+                    } else {
+                        replyText = replyText.replaceAll("(?i)\\s*Tenemos \\d+ fotos? reales? disponibles? para que las veas\\.?", "").trim();
+                        if (replyText.isBlank() || !replyText.toLowerCase().contains("real")) {
+                            replyText = realConfirm;
+                        }
+                    }
                 }
             } else {
                 String noRealNotice = "De momento no contamos con fotos reales adicionales de " + prodLabel + ".";
+                String lowerNoReal = replyText.toLowerCase();
+                boolean mentionsNoReal = lowerNoReal.contains("no contamos con fotos reales")
+                        || lowerNoReal.contains("no tenemos fotos reales")
+                        || lowerNoReal.contains("no hay fotos reales");
                 if (hasCatalogImages) {
                     imagesToSend = selectedProduct.firstImages(1);
-                    if (!replyText.toLowerCase().contains("no contamos con fotos reales") && !replyText.toLowerCase().contains("catálogo")) {
-                        replyText = noRealNotice + " Te comparto la imagen de nuestro catálogo oficial.";
+                    if (!mentionsNoReal) {
+                        String fallbackCatalog = noRealNotice + " Te comparto la imagen de nuestro catálogo oficial.";
+                        replyText = (clientAskedForRealVideo && !hasRealVideo)
+                                ? (replyText + "\n\n" + fallbackCatalog)
+                                : fallbackCatalog;
                     }
-                } else if (!replyText.toLowerCase().contains("no contamos con fotos")) {
-                    replyText = noRealNotice;
+                } else {
+                    imagesToSend = Collections.emptyList();
+                    if (!lowerNoReal.contains("no contamos con fotos") && !lowerNoReal.contains("no tenemos fotos")) {
+                        replyText = noRealNotice;
+                    }
                 }
             }
-        } else if (!clientAskedForRealVideo) {
+        } else if (!clientAskedForRealVideo && selectedProduct != null) {
             // 12c. Fotos de catálogo normales (comportamiento ADR-007)
             if (clientAskedForPhotos || botMentionsSendingPhoto) {
                 if (!hasCatalogImages) {
@@ -734,6 +808,14 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 }
             }
         }
+
+        // 13. Registrar turno en historial conversacional (16 turnos) ya con el texto definitivo de multimedia
+        String userTurnText = !rawText.isBlank()
+                ? rawText
+                : (effectiveLocation != null ? "[Ubicación GPS: " + effectiveLocation.resolvedAddress() + "]" : "");
+        session.addTurn("user", userTurnText);
+        session.addTurn("assistant", replyText);
+        sessionRepo.save(session);
 
         return BotReply.text(replyText)
                 .product(selectedProduct)
@@ -849,11 +931,9 @@ public class SalesEngineService implements ProcessMessageUseCase {
             );
             cancelledOrder = orderRepo.save(cancelledOrder);
 
-            // Reponer stock en PostgreSQL si la orden aún no estaba cancelada ni entregada
+            // Reponer stock atómicamente en PostgreSQL si la orden aún no estaba cancelada ni entregada
             if (prevStatus != OrderStatus.CANCELADO && prevStatus != OrderStatus.ENTREGADO) {
-                resolveProductBySku(existing.productSku(), catalog).ifPresent(prod -> {
-                    productRepo.save(prod.withStock(prod.stock() + existing.quantity()));
-                });
+                restoreOrderStockAtomically(tenantId, existing.productSku(), existing.quantity());
             }
         } else if (session.getCheckout() != null && HondurasOrderValidator.isValidHondurasPhone(session.getCheckout().phone)) {
             Order draftCancel = Order.cancelledFromDraft(
@@ -1793,13 +1873,16 @@ public class SalesEngineService implements ProcessMessageUseCase {
         session.setSelectedSku(prod.sku());
         session.addOfferedSku(prod.sku());
 
-        // 1. Validar stock en tiempo real
-        if (prod.stock() <= 0) {
-            String outMsg = "El modelo " + prod.name() + " se encuentra temporalmente agotado. ¿Te gustaría que te muestre otro modelo similar disponible?";
+        // 1. Validar stock en tiempo real directo desde PostgreSQL (sin depender de caché Redis)
+        Product freshProd = resolveFreshProductFromDb(tenant.id(), prod.sku(), prod);
+        if (freshProd == null || freshProd.stock() <= 0) {
+            Product ref = freshProd != null ? freshProd : prod;
+            String outMsg = "El modelo " + ref.name() + " se encuentra temporalmente agotado. ¿Te gustaría que te muestre otro modelo similar disponible?";
             session.setCheckout(null);
             session.setStep(CheckoutStep.IDLE);
-            return Optional.of(BotReply.text(outMsg).product(prod).build(CheckoutStep.IDLE));
+            return Optional.of(BotReply.text(outMsg).product(ref).build(CheckoutStep.IDLE));
         }
+        prod = freshProd;
 
         // 2. Validar regla de especialista de mayoreo (SET >= 2, individuales >= 5)
         int handoverLimit = HondurasDeliveryPolicy.humanHandoverThreshold(prod, catalog);
@@ -1873,6 +1956,195 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 .filter(p -> p.keywords() != null && p.keywords().stream()
                         .anyMatch(kw -> kw != null && kw.equalsIgnoreCase(cleanSku)))
                 .findFirst();
+    }
+
+    private Product resolveFreshProductFromDb(String tenantId, String compositeSku, Product fallback) {
+        if (compositeSku != null && !compositeSku.isBlank()) {
+            String primarySku = compositeSku.split("\\s*\\+\\s*")[0].trim();
+            if (!primarySku.isEmpty()) {
+                Optional<Product> fresh = productRepo.findFreshBySku(tenantId, primarySku);
+                if (fresh.isPresent()) {
+                    return fresh.get();
+                }
+            }
+        }
+        if (fallback != null && fallback.id() != null) {
+            Optional<Product> freshById = productRepo.findById(fallback.id());
+            if (freshById.isPresent()) {
+                return freshById.get();
+            }
+        }
+        if (fallback != null && fallback.sku() != null && !fallback.sku().isBlank()) {
+            Optional<Product> freshByFallbackSku = productRepo.findFreshBySku(tenantId, fallback.sku());
+            if (freshByFallbackSku.isPresent()) {
+                return freshByFallbackSku.get();
+            }
+        }
+        return null;
+    }
+
+    private List<OrderStockItem> resolveOrderStockItemsFromDb(String tenantId, CheckoutDraft draft, Product selectedFallback) {
+        List<OrderStockItem> items = new ArrayList<>();
+        String rawSku = draft != null ? draft.productSku : null;
+        if (rawSku == null || rawSku.isBlank()) {
+            Product single = resolveFreshProductFromDb(tenantId, null, selectedFallback);
+            if (single != null) {
+                items.add(new OrderStockItem(single, draft != null ? Math.max(1, draft.quantity) : 1));
+            }
+            return items;
+        }
+        String[] skuParts = rawSku.split("\\s*\\+\\s*");
+        for (int i = 0; i < skuParts.length; i++) {
+            String cleanPart = skuParts[i].trim();
+            if (cleanPart.isEmpty()) {
+                continue;
+            }
+            int qty = (i == 0 && draft != null) ? Math.max(1, draft.quantity) : 1;
+            Product fallback = (i == 0) ? selectedFallback : null;
+            Product fresh = resolveFreshProductFromDb(tenantId, cleanPart, fallback);
+            items.add(new OrderStockItem(fresh, qty));
+        }
+        return items;
+    }
+
+    private Order confirmOrderWithAtomicStock(
+            String tenantId,
+            Tenant tenant,
+            CheckoutDraft draft,
+            IncomingMessage msg,
+            List<OrderStockItem> items
+    ) {
+        if (items == null || items.isEmpty()) {
+            throw new InsufficientStockException(draft.productName != null ? draft.productName : "el producto");
+        }
+        if (transactionManager != null) {
+            TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
+            txTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            Order created = txTemplate.execute(status -> executeAtomicOrderAndStock(tenantId, tenant, draft, msg, items, null));
+            if (created == null) {
+                throw new InsufficientStockException(draft.productName != null ? draft.productName : "el producto");
+            }
+            return created;
+        }
+        List<OrderStockItem> decrementedInFallback = new ArrayList<>();
+        try {
+            return executeAtomicOrderAndStock(tenantId, tenant, draft, msg, items, decrementedInFallback);
+        } catch (InsufficientStockException ex) {
+            for (OrderStockItem prev : decrementedInFallback) {
+                if (prev.product() != null && prev.product().id() != null) {
+                    productRepo.restoreStock(tenantId, prev.product().id(), prev.quantity());
+                }
+            }
+            throw ex;
+        }
+    }
+
+    private Order executeAtomicOrderAndStock(
+            String tenantId,
+            Tenant tenant,
+            CheckoutDraft draft,
+            IncomingMessage msg,
+            List<OrderStockItem> items,
+            List<OrderStockItem> decrementedTracker
+    ) {
+        for (OrderStockItem item : items) {
+            Product prod = item.product();
+            if (prod == null || prod.id() == null) {
+                throw new InsufficientStockException(draft.productName != null ? draft.productName : "el producto");
+            }
+            boolean decremented = productRepo.tryDecrementStock(tenantId, prod.id(), item.quantity());
+            if (!decremented) {
+                throw new InsufficientStockException(prod.name());
+            }
+            if (decrementedTracker != null) {
+                decrementedTracker.add(item);
+            }
+        }
+
+        if (!draft.requiresInvoice && (draft.rtn == null || draft.rtn.isBlank())) {
+            draft.rtn = "Consumidor Final (Sin RTN)";
+        }
+        if (draft.orderNumber == null || draft.orderNumber.isBlank() || orderRepo.existsByOrderNumber(draft.orderNumber)) {
+            draft.orderNumber = generateOrderNumber(tenant);
+        }
+        Order orderToSave = Order.fromDraft(
+                tenantId,
+                draft,
+                msg.channel() != null ? msg.channel().name() : "WEB",
+                msg.customerId(),
+                msg.clientIp()
+        );
+        return orderRepo.save(orderToSave);
+    }
+
+    private void restoreOrderStockAtomically(String tenantId, String compositeSku, int primaryQuantity) {
+        if (compositeSku == null || compositeSku.isBlank()) {
+            return;
+        }
+        String[] skuParts = compositeSku.split("\\s*\\+\\s*");
+        for (int i = 0; i < skuParts.length; i++) {
+            String cleanPart = skuParts[i].trim();
+            if (cleanPart.isEmpty()) {
+                continue;
+            }
+            int qty = (i == 0) ? Math.max(1, primaryQuantity) : 1;
+            productRepo.findFreshBySku(tenantId, cleanPart)
+                    .ifPresent(prod -> productRepo.restoreStock(tenantId, prod.id(), qty));
+        }
+    }
+
+    private String buildSoldOutOnConfirmationReply(String soldOutName, Product referenceProd, List<Product> catalog) {
+        String nameLabel = (soldOutName != null && !soldOutName.isBlank()) ? soldOutName : "este producto";
+        StringBuilder sb = new StringBuilder();
+        sb.append("Disculpa la molestia, el modelo ").append(nameLabel)
+                .append(" se acaba de agotar en nuestra sala de ventas antes de confirmar tu orden, por lo que no se realizó ningún registro.");
+
+        List<Product> alternatives = new ArrayList<>();
+        if (catalog != null && !catalog.isEmpty()) {
+            String targetCategory = referenceProd != null && referenceProd.category() != null
+                    ? referenceProd.category().trim() : null;
+            for (Product candidate : catalog) {
+                if (!candidate.active() || candidate.stock() <= 0) {
+                    continue;
+                }
+                if (referenceProd != null && candidate.sku().equalsIgnoreCase(referenceProd.sku())) {
+                    continue;
+                }
+                if (targetCategory == null || (candidate.category() != null
+                        && candidate.category().equalsIgnoreCase(targetCategory))) {
+                    alternatives.add(candidate);
+                    if (alternatives.size() >= 3) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (!alternatives.isEmpty()) {
+            sb.append(" Con gusto te muestro alternativas similares disponibles ahora mismo:\n");
+            for (Product alt : alternatives) {
+                sb.append("- ").append(alt.name()).append(" a ").append(Money.lempiras(alt.salePrice())).append("\n");
+            }
+            sb.append("\n¿Te gustaría consultar alguno de estos modelos o verificar cuándo reingresa?");
+        } else {
+            sb.append(" Con gusto puedo verificar nueva disponibilidad o ayudarte con otro modelo de nuestro catálogo. ¿Qué te gustaría consultar?");
+        }
+        return HondurasDeliveryPolicy.sanitizeCustomerReply(sb.toString());
+    }
+
+    private record OrderStockItem(Product product, int quantity) {}
+
+    private static final class InsufficientStockException extends RuntimeException {
+        private final String productName;
+
+        InsufficientStockException(String productName) {
+            super("Stock insuficiente para " + productName);
+            this.productName = productName;
+        }
+
+        String getProductName() {
+            return productName;
+        }
     }
 
     private List<RuleContext> loadActiveRules(String tenantId) {
@@ -2163,29 +2435,122 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 "total por", "cuanto es por", "cuanto son");
     }
 
+    private static final Pattern REAL_PHOTO_PATTERN = Pattern.compile(
+            "(?:\\b(?:foto|fotos|imagen|imagenes|imajenes|imajen|fotografia|fotografias|pic|pics)\\b[^\\n]{0,35}\\b(?:real|reales|realidad|fisic[ao]s?|bodega|persona|verdad|estudio|caser[ao]s?|tienda|almacen|original(?:es)?|filtro|tal\\s+cual)\\b)"
+                    + "|(?:\\b(?:real|reales|fisic[ao]s?)\\b[^\\n]{0,20}\\b(?:foto|fotos|imagen|imagenes|imajenes|imajen|fotografia|fotografias)\\b)"
+    );
+
     private boolean isPhotoQuery(String norm) {
         if (norm == null || norm.isBlank()) return false;
-        return norm.contains("foto") || norm.contains("fotos")
-                || norm.contains("imagen") || norm.contains("imagenes")
-                || norm.contains("imágenes") || norm.contains("galeria")
-                || norm.contains("galería") || norm.contains("verlo")
-                || norm.contains("verla") || norm.contains("fotografia")
-                || norm.contains("fotografias");
+        return containsAny(norm,
+                "foto", "fotos", "imagen", "imagenes", "imajenes", "imajen",
+                "galeria", "verlo", "verla", "verlas", "verlos",
+                "muestralas", "mandalas", "mandamelas", "envialas", "enviamelas",
+                "fotografia", "fotografias");
     }
 
     private boolean isRealPhotosQuery(String norm) {
         if (norm == null || norm.isBlank()) return false;
+        if (REAL_PHOTO_PATTERN.matcher(norm).find()) {
+            return true;
+        }
         return containsAny(norm,
                 "fotos reales", "foto real", "imagenes reales", "imagen real",
+                "imajenes reales", "imajen real",
                 "fotos fisicas", "foto fisica", "en fisico", "en persona",
-                "como se ve real", "fotos de bodega", "fotos del producto real",
-                "fotografias reales", "fotografia real");
+                "como se ve real", "como luce real", "fotos de bodega",
+                "fotos del producto real", "foto de producto real", "imagen de producto real",
+                "fotografias reales", "fotografia real", "fotos verdaderas", "fotos sin editar");
+    }
+
+    private boolean isMediaFollowUpAck(String norm) {
+        if (norm == null || norm.isBlank()) return false;
+        return containsAny(norm,
+                "verlas", "verlos", "verlo", "verla", "quiero ver", "puedo ver",
+                "muestrame", "muestralas", "muestramelas", "muestramelo", "muestralo",
+                "mandame", "mandalas", "mandamelas", "mandalo", "mandamelo",
+                "envia", "envialas", "enviamelas", "envialo", "enviamelo",
+                "pasame", "pasalas", "pasamelas", "pasalo", "pasamelo")
+                || norm.equals("si") || norm.equals("claro") || norm.equals("dale")
+                || norm.equals("por favor") || norm.equals("porfa") || norm.equals("ok") || norm.equals("va");
+    }
+
+    private String findLastAssistantNormalizedTurn(ChatSession session) {
+        if (session == null || session.getHistory() == null || session.getHistory().isEmpty()) {
+            return "";
+        }
+        List<ConversationTurn> history = session.getHistory();
+        for (int i = history.size() - 1; i >= 0; i--) {
+            ConversationTurn turn = history.get(i);
+            if (turn != null && "assistant".equalsIgnoreCase(turn.role()) && turn.content() != null) {
+                return normalizeCommand(turn.content());
+            }
+        }
+        return "";
+    }
+
+    private boolean isRealPhotosFollowUp(String norm, ChatSession session, String currentReply) {
+        if (norm == null || norm.isBlank()) return false;
+        String lastBotNorm = findLastAssistantNormalizedTurn(session);
+        boolean botAskedOrMentionedPhotos = containsAny(lastBotNorm, "foto", "fotos", "imagen", "imagenes", "real");
+        boolean lastBotOfferedRealPhotos = containsAny(lastBotNorm, "fotos reales", "foto real", "imagenes reales", "imagen real")
+                && !containsAny(lastBotNorm, "no contamos con fotos reales", "no tenemos fotos reales", "no hay fotos reales");
+
+        boolean insistsOnReal = (botAskedOrMentionedPhotos || (session != null && session.getSelectedSku() != null))
+                && (containsAny(norm, "pero real", "pero reales", "las reales", "los reales", "en real", "de verdad")
+                        || norm.equals("real") || norm.equals("reales"));
+        if (insistsOnReal) {
+            return true;
+        }
+        if (lastBotOfferedRealPhotos && isMediaFollowUpAck(norm)) {
+            return true;
+        }
+        if (currentReply != null && !currentReply.isBlank()) {
+            String replyNorm = normalizeCommand(currentReply);
+            boolean currentMentionsReal = containsAny(replyNorm, "fotos reales", "foto real", "imagenes reales", "imagen real")
+                    && !containsAny(replyNorm, "no contamos con fotos reales", "no tenemos fotos reales", "no hay fotos reales");
+            if (currentMentionsReal && isMediaFollowUpAck(norm)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isRealVideoFollowUp(String norm, ChatSession session, String currentReply) {
+        if (norm == null || norm.isBlank()) return false;
+        String lastBotNorm = findLastAssistantNormalizedTurn(session);
+        boolean lastBotOfferedVideo = lastBotNorm.contains("video")
+                && !containsAny(lastBotNorm, "no contamos con video", "no tenemos video", "no hay video");
+        if (lastBotOfferedVideo && isMediaFollowUpAck(norm)) {
+            return true;
+        }
+        if (currentReply != null && !currentReply.isBlank()) {
+            String replyNorm = normalizeCommand(currentReply);
+            boolean currentMentionsVideo = replyNorm.contains("video real")
+                    && !containsAny(replyNorm, "no contamos con video", "no tenemos video", "no hay video");
+            if (currentMentionsVideo && isMediaFollowUpAck(norm)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean containsPhotoSendPhrase(String replyText) {
+        if (replyText == null || replyText.isBlank()) return false;
+        String lower = replyText.toLowerCase();
+        return lower.contains("aqui tienes la foto")
+                || lower.contains("aquí tienes la foto")
+                || lower.contains("te comparto la foto")
+                || lower.contains("aqui estan las fotos")
+                || lower.contains("aquí están las fotos")
+                || lower.contains("aqui te muestro la foto")
+                || lower.contains("aquí te muestro la foto");
     }
 
     private boolean isVideoQuery(String norm) {
         if (norm == null || norm.isBlank()) return false;
         return containsAny(norm,
-                "video", "videos", "videito", "clip", "grabacion");
+                "video", "videos", "videito", "clip", "grabacion", "grabaciones", "reel", "reels");
     }
 
     private boolean isMorePhotosQuery(String norm) {

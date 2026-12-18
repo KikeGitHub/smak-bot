@@ -150,7 +150,21 @@ class SalesEngineServiceTest {
         sessionStore = new HashMap<>();
 
         lenient().when(tenantRepo.findById("tenant-hn-muebles")).thenReturn(Optional.of(testTenant));
-        lenient().when(productRepo.findActiveByTenant("tenant-hn-muebles")).thenReturn(List.of(wynnChair, deskProduct, gamerChair, milesChair, sinkProduct));
+        List<Product> activeList = List.of(wynnChair, deskProduct, gamerChair, milesChair, sinkProduct);
+        lenient().when(productRepo.findActiveByTenant("tenant-hn-muebles")).thenReturn(activeList);
+        lenient().when(productRepo.findFreshBySku(eq("tenant-hn-muebles"), anyString())).thenAnswer(inv -> {
+            String sku = inv.getArgument(1);
+            return productRepo.findActiveByTenant("tenant-hn-muebles").stream()
+                    .filter(p -> p.sku().equalsIgnoreCase(sku))
+                    .findFirst();
+        });
+        lenient().when(productRepo.findById(any(UUID.class))).thenAnswer(inv -> {
+            UUID id = inv.getArgument(0);
+            return productRepo.findActiveByTenant("tenant-hn-muebles").stream()
+                    .filter(p -> id.equals(p.id()))
+                    .findFirst();
+        });
+        lenient().when(productRepo.tryDecrementStock(anyString(), any(UUID.class), anyInt())).thenReturn(true);
 
         lenient().when(sessionRepo.findById(anyString())).thenAnswer(inv -> {
             String id = inv.getArgument(0);
@@ -588,7 +602,6 @@ class SalesEngineServiceTest {
         );
         when(orderRepo.findByNumberOrTracking("tenant-hn-muebles", "SMAK-ORD-1005"))
                 .thenReturn(Optional.of(existingOrder));
-        when(productRepo.save(any(Product.class))).thenAnswer(inv -> inv.getArgument(0));
 
         String cid = "client-cancel-" + UUID.randomUUID();
         BotReply r1 = salesEngine.process(new IncomingMessage(
@@ -605,7 +618,7 @@ class SalesEngineServiceTest {
         assertEquals("Me equivoqué de modelo de silla", r2.confirmedOrder().cancellationReason());
         assertFalse(r2.confirmedOrder().auditHistory().isEmpty());
 
-        verify(productRepo, times(1)).save(argThat(p -> "SKM-956-CA-NE".equals(p.sku()) && p.stock() == 20));
+        verify(productRepo, times(1)).restoreStock("tenant-hn-muebles", wynnChair.id(), 2);
     }
 
     @Test

@@ -13,6 +13,7 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.util.List;
@@ -88,6 +89,40 @@ public class ProductJpaAdapter implements ProductRepositoryPort {
     @Override
     public Optional<Product> findById(UUID id) {
         return repo.findById(id).map(this::toDomain);
+    }
+
+    @Override
+    public Optional<Product> findFreshBySku(String tenantId, String sku) {
+        if (tenantId == null || tenantId.isBlank() || sku == null || sku.isBlank()) {
+            return Optional.empty();
+        }
+        return repo.findByTenantIdAndSkuIgnoreCase(tenantId, sku.trim()).map(this::toDomain);
+    }
+
+    @Override
+    @Transactional
+    public boolean tryDecrementStock(String tenantId, UUID productId, int quantity) {
+        if (tenantId == null || tenantId.isBlank() || productId == null || quantity <= 0) {
+            return false;
+        }
+        int updated = repo.decrementStockAtomically(productId, tenantId, quantity);
+        if (updated > 0) {
+            evictCatalogCache(tenantId);
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    @Transactional
+    public void restoreStock(String tenantId, UUID productId, int quantity) {
+        if (tenantId == null || tenantId.isBlank() || productId == null || quantity <= 0) {
+            return;
+        }
+        int updated = repo.incrementStockAtomically(productId, tenantId, quantity);
+        if (updated > 0) {
+            evictCatalogCache(tenantId);
+        }
     }
 
     @Override

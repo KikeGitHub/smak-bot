@@ -93,19 +93,19 @@ public class OrderService implements ManageOrderUseCase {
         // B4: Empresa de envío fija en Cargo Expreso si viene vacía
         String effectiveCarrier = (carrier != null && !carrier.isBlank()) ? carrier.trim() : "Cargo Expreso";
 
-        // Si se cancela desde estado PENDIENTE o EN_CAMINO, reponer inventario en BD
+        // Si se cancela desde estado PENDIENTE o EN_CAMINO, reponer inventario atómicamente en PostgreSQL
         if (status == OrderStatus.CANCELADO
                 && existing.status() != OrderStatus.CANCELADO
                 && existing.status() != OrderStatus.ENTREGADO
                 && productRepo != null
                 && existing.productSku() != null) {
-            productRepo.findActiveByTenant(tenantId).stream()
-                    .filter(p -> existing.productSku().equalsIgnoreCase(p.sku()))
-                    .findFirst()
-                    .ifPresent(prod -> {
-                        Product restored = prod.withStock(prod.stock() + existing.quantity());
-                        productRepo.save(restored);
-                    });
+            for (String rawSku : existing.productSku().split("\\s*\\+\\s*")) {
+                String cleanSku = rawSku.trim();
+                if (!cleanSku.isEmpty()) {
+                    productRepo.findFreshBySku(tenantId, cleanSku)
+                            .ifPresent(prod -> productRepo.restoreStock(tenantId, prod.id(), existing.quantity()));
+                }
+            }
         }
 
         Order updated = existing.withStatusUpdate(

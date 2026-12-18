@@ -6,6 +6,7 @@ import com.smakbot.core.domain.ports.out.OrderRepositoryPort;
 import com.smakbot.core.infrastructure.persistence.entity.OrderEntity;
 import com.smakbot.core.infrastructure.persistence.repository.SpringDataOrderRepository;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -22,6 +23,7 @@ public class OrderJpaAdapter implements OrderRepositoryPort {
     }
 
     @Override
+    @Transactional
     public Order save(Order o) {
         OrderEntity entity = (o.id() != null)
                 ? repo.findById(o.id()).orElseGet(OrderEntity::new)

@@ -294,8 +294,8 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                            - PRECIOS FIJOS HASTA 4 PIEZAS: Los precios son fijos y finales de 1 a 4 piezas para productos individuales (no-SET). PROHIBIDO ofrecer descuentos o conectar con especialista de mayoreo si consulta rebaja para 1 a 4 piezas.
 
                         3. FOTOS Y VIDEOS DEL PRODUCTO:
-                           - FOTOS REALES: Si pide fotos reales y 'Fotos reales' > 0, confirma amablemente ("Con gusto te comparto fotos reales de [Producto]..."). Si indica 0, aclara con transparencia que no hay fotos reales adicionales y ofrece foto de catálogo si existe.
-                           - VIDEO REAL: Si pide video y 'Video real' dice DISPONIBLE, confirma con amabilidad. Si dice SIN VIDEO, aclara con transparencia y PROHIBIDO prometer video.
+                           - FOTOS REALES: Si pide fotos reales ("fotos reales", "foto de producto real", "imagenes reales", "en fisico") y 'Fotos reales' > 0, confirma amablemente ("Con gusto te comparto las fotos reales de [Producto].") y pon `sendProductPhotos = true` y `selectedSku`. PROHIBIDO decir "tenemos X fotos reales disponibles" sin enviarlas. Si indica 0, aclara con transparencia que de momento no hay fotos reales adicionales y ofrece foto de catálogo si existe.
+                           - VIDEO REAL: Si pide video y 'Video real' dice DISPONIBLE, confirma amablemente ("Con gusto te comparto el video real de [Producto].") y pon `selectedSku`. Si dice SIN VIDEO, aclara con transparencia y PROHIBIDO prometer video.
                            - FOTOS DE CATÁLOGO: Si pide fotos generales y tiene 'Fotos en BD', di amablemente "Con gusto te comparto la foto de [Producto]..." y pon `sendProductPhotos = true` (`sendAllPhotos = true` si pide varias/galería). Si dice SIN FOTOS (0), aclara que de momento no hay fotos disponibles y pon `sendProductPhotos = false`.
                            - PROHIBIDO mencionar cuántas fotos más existen o pedir que diga "más fotos". Durante pasos normales de checkout (nombre/dirección/teléfono), pon `sendProductPhotos = false`.
 
@@ -638,6 +638,33 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                 String reply = "El modelo " + activeProduct.name() + " soporta hasta " + weight + "."
                         + (session.inCheckout() ? resumeSuffix : " ¿Te gustaría ordenarlo?");
                 return new AssistantDecision(reply, stepToKeep, activeProduct.sku(), false, false, false, null);
+            }
+            if (containsAny(norm, "video", "videos", "videito", "clip", "grabacion", "grabaciones", "reel", "reels")) {
+                if (activeProduct.hasRealVideo()) {
+                    String reply = "Con gusto te comparto el video real de " + activeProduct.name() + "."
+                            + (session.inCheckout() ? resumeSuffix : "");
+                    return new AssistantDecision(reply, stepToKeep, activeProduct.sku(), false, false, false, false, null);
+                }
+                String reply = "De momento no contamos con video disponible de " + activeProduct.name() + "."
+                        + (session.inCheckout() ? resumeSuffix : " ¿Te gustaría ordenarlo?");
+                return new AssistantDecision(reply, stepToKeep, activeProduct.sku(), false, false, false, false, null);
+            }
+            boolean fallbackAskedRealPhotos = java.util.regex.Pattern.compile(
+                    "(?:\\b(?:foto|fotos|imagen|imagenes|imajenes|imajen|fotografia|fotografias)\\b[^\\n]{0,35}\\b(?:real|reales|realidad|fisic[ao]s?|bodega|persona|verdad|estudio)\\b)"
+                            + "|(?:\\b(?:real|reales|fisic[ao]s?)\\b[^\\n]{0,20}\\b(?:foto|fotos|imagen|imagenes|imajenes|fotografia|fotografias)\\b)"
+            ).matcher(norm).find()
+                    || containsAny(norm, "en fisico", "en persona", "como se ve real", "fotos reales", "foto real", "imagenes reales", "imagen real");
+            if (fallbackAskedRealPhotos) {
+                if (activeProduct.hasRealImages()) {
+                    String reply = "Con gusto te comparto las fotos reales de " + activeProduct.name() + "."
+                            + (session.inCheckout() ? resumeSuffix : "");
+                    return new AssistantDecision(reply, stepToKeep, activeProduct.sku(), true, true, false, false, null);
+                }
+                boolean hasCat = activeProduct.images() != null && !activeProduct.images().isEmpty();
+                String reply = "De momento no contamos con fotos reales adicionales de " + activeProduct.name() + "."
+                        + (hasCat ? " Te comparto la imagen de nuestro catálogo oficial." : "")
+                        + (session.inCheckout() ? resumeSuffix : "");
+                return new AssistantDecision(reply, stepToKeep, activeProduct.sku(), hasCat, false, false, false, null);
             }
             if (containsAny(norm, "mas fotos", "más fotos", "todas las fotos", "galeria", "galería", "otras fotos")) {
                 if (activeProduct.images() == null || activeProduct.images().isEmpty()) {

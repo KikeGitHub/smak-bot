@@ -33,6 +33,10 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -102,6 +106,12 @@ class SalesEngineCongruenceRegressionTest {
 
         when(tenantRepo.findById("smak")).thenReturn(Optional.of(smakTenant));
         when(productRepo.findActiveByTenant("smak")).thenReturn(List.of(gamerChair));
+        lenient().when(productRepo.findFreshBySku(eq("smak"), anyString())).thenAnswer(inv -> {
+            String sku = inv.getArgument(1);
+            return gamerChair.sku().equalsIgnoreCase(sku) ? Optional.of(gamerChair) : Optional.empty();
+        });
+        lenient().when(productRepo.findById(gamerChair.id())).thenReturn(Optional.of(gamerChair));
+        lenient().when(productRepo.tryDecrementStock(anyString(), any(UUID.class), anyInt())).thenReturn(true);
         when(orderRepo.countByTenant("smak")).thenReturn(12L);
         when(orderRepo.existsByOrderNumber(any())).thenReturn(false);
 
@@ -299,5 +309,123 @@ class SalesEngineCongruenceRegressionTest {
         assertEquals(CheckoutStep.NAME, reply.step());
         assertTrue(reply.orderDraft().name == null || reply.orderDraft().name.isBlank());
         assertTrue(reply.text().contains("Banpaís"), "Debe conservar la respuesta inteligente del LLM: " + reply.text());
+    }
+
+    @Test
+    @DisplayName("Media real ART0001: 'ver imagenes reales', 'Tienes foto de producto real', 'Pero real', 'Quiero verlas' y 'Tienes video?'")
+    void testRealImagesAndVideoPhrasesAndFollowUpsFromFreshDb() {
+        Product cachedArt0001 = new Product(
+                UUID.randomUUID(), "smak", "ART0001",
+                "Silla Gamer Smak - Giratoria 360º Reclinable", "Silla gamer ergonómica",
+                new BigDecimal("4990"), new BigDecimal("3990"), 10,
+                "65x65x125 cm", "130 kg", "Negro con Rosa", "Sillas Gamer",
+                List.of("silla gamer", "gamer", "art0001"),
+                List.of("https://res.cloudinary.com/lealtix-media/image/upload/catalog_0.jpg"),
+                List.of(), // Simula caché Redis vieja sin fotos reales todavía
+                null,
+                true
+        );
+        Product freshDbArt0001 = new Product(
+                cachedArt0001.id(), "smak", "ART0001",
+                cachedArt0001.name(), cachedArt0001.description(),
+                cachedArt0001.regularPrice(), cachedArt0001.salePrice(), 10,
+                cachedArt0001.dimensions(), cachedArt0001.weightLimit(), cachedArt0001.colors(), cachedArt0001.category(),
+                cachedArt0001.keywords(),
+                cachedArt0001.images(),
+                List.of(
+                        "https://res.cloudinary.com/lealtix-media/image/upload/v1797367014/smak/products/real/real_art0001_0.jpg",
+                        "https://res.cloudinary.com/lealtix-media/image/upload/v1797367062/smak/products/real/real_art0001_1.jpg"
+                ),
+                "https://res.cloudinary.com/lealtix-media/video/upload/v1797367594/smak/products/videos/video_art0001.mp4",
+                true
+        );
+        Product noMediaDesk = new Product(
+                UUID.randomUUID(), "smak", "SKM-NOREAL-02",
+                "Escritorio Ejecutivo Negro", "Escritorio compacto",
+                new BigDecimal("3500"), new BigDecimal("2990"), 6,
+                "120x60 cm", "80 kg", "Negro", "Escritorios",
+                List.of("escritorio", "ejecutivo"),
+                List.of("https://res.cloudinary.com/lealtix-media/image/upload/desk_catalog.jpg"),
+                List.of(),
+                null,
+                true
+        );
+
+        when(productRepo.findActiveByTenant("smak")).thenReturn(List.of(cachedArt0001, noMediaDesk));
+        when(productRepo.findFreshBySku("smak", "ART0001")).thenReturn(Optional.of(freshDbArt0001));
+        when(productRepo.findFreshBySku("smak", "SKM-NOREAL-02")).thenReturn(Optional.of(noMediaDesk));
+
+        // A. Fallback determinista: 'ver imagenes reales' y 'Tienes foto de producto real' deben consultar ficha fresca DB y devolver las 2 fotos reales
+        String cidFallback = "client-real-fallback-" + UUID.randomUUID();
+        salesEngine.process(new IncomingMessage("smak", Channel.WHATSAPP, cidFallback, "Info de silla gamer", null));
+
+        BotReply rVerReales = salesEngine.process(new IncomingMessage("smak", Channel.WHATSAPP, cidFallback, "ver imagenes reales", null));
+        assertEquals(2, rVerReales.images().size(), "Debe devolver las 2 fotos reales frescas de BD");
+        assertTrue(rVerReales.images().get(0).contains("real_art0001_0.jpg"));
+        assertTrue(rVerReales.text().toLowerCase().contains("fotos reales"));
+
+        BotReply rFotoProductoReal = salesEngine.process(new IncomingMessage("smak", Channel.WHATSAPP, cidFallback, "Tienes foto de producto real", null));
+        assertEquals(2, rFotoProductoReal.images().size(), "Debe reconocer 'foto de producto real' y adjuntar fotos reales");
+        assertTrue(rFotoProductoReal.images().get(1).contains("real_art0001_1.jpg"));
+
+        BotReply rVideo = salesEngine.process(new IncomingMessage("smak", Channel.WHATSAPP, cidFallback, "Tienes video?", null));
+        assertEquals("https://res.cloudinary.com/lealtix-media/video/upload/v1797367594/smak/products/videos/video_art0001.mp4",
+                rVideo.videoUrl(), "Debe devolver el video real fresco de BD");
+        assertTrue(rVideo.text().toLowerCase().contains("video real"));
+
+        // B. Caso real reportado con respuesta del LLM: 'Tienes foto de producto real' -> 'Pero real' -> 'Quiero verlas'
+        AiSalesAssistantPort mockAi = mock(AiSalesAssistantPort.class);
+        when(botRuleRepo.findByTenantIdOrderByCreatedAtAsc("smak")).thenReturn(List.of());
+        SalesEngineService engineWithAi = new SalesEngineService(
+                tenantRepo, productRepo, orderRepo, sessionRepo, mockAi, botRuleRepo, null, null, null
+        );
+
+        String cidAi = "client-real-ai-" + UUID.randomUUID();
+        ChatSession aiSession = new ChatSession(ChatSession.buildId("smak", Channel.WHATSAPP, cidAi), "smak", Channel.WHATSAPP);
+        aiSession.setSelectedSku("ART0001");
+        aiSession.addOfferedSku("ART0001");
+        sessionStore.put(aiSession.getId(), aiSession);
+
+        when(mockAi.generateReply(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new AssistantDecision(
+                                "Con gusto te comparto fotos reales de Silla Gamer Smak - Giratoria 360º Reclinable. Tenemos 2 fotos reales disponibles para que las veas.",
+                                CheckoutStep.IDLE, "ART0001", false, false, false, false, null, MessageIntent.FAQ_QUESTION
+                        ),
+                        new AssistantDecision(
+                                "Con transparencia, te comento que tenemos 2 fotos reales disponibles de la Silla Gamer Smak - Giratoria 360º Reclinable.",
+                                CheckoutStep.IDLE, "ART0001", false, false, false, false, null, MessageIntent.FAQ_QUESTION
+                        ),
+                        new AssistantDecision(
+                                "Con gusto te comparto la foto de Silla Gamer Smak - Giratoria 360º Reclinable.",
+                                CheckoutStep.IDLE, "ART0001", false, false, false, false, null, MessageIntent.FAQ_QUESTION
+                        )
+                );
+
+        BotReply turn1 = engineWithAi.process(new IncomingMessage("smak", Channel.WHATSAPP, cidAi, "Tienes foto de producto real", null));
+        assertEquals(2, turn1.images().size(), "Turno 1 debe enviar fotos reales aunque GPT no marque sendProductPhotos");
+        assertTrue(turn1.images().get(0).contains("real_art0001_0.jpg"));
+        assertFalse(turn1.text().contains("Tenemos 2 fotos reales disponibles"), "No debe dejar texto teaser redundante cuando ya envía las fotos: " + turn1.text());
+
+        BotReply turn2 = engineWithAi.process(new IncomingMessage("smak", Channel.WHATSAPP, cidAi, "Pero real", null));
+        assertEquals(2, turn2.images().size(), "Follow-up 'Pero real' debe enviar fotos reales");
+        assertTrue(turn2.images().get(0).contains("real_art0001_0.jpg"));
+
+        BotReply turn3 = engineWithAi.process(new IncomingMessage("smak", Channel.WHATSAPP, cidAi, "Quiero verlas", null));
+        assertEquals(2, turn3.images().size(), "Follow-up 'Quiero verlas' debe enviar fotos reales y NO caer a foto de catálogo");
+        assertTrue(turn3.images().get(0).contains("real_art0001_0.jpg"));
+
+        // C. Producto SIN fotos reales ni video en BD -> responde claramente que no tiene y comparte foto de catálogo si existe
+        String cidNoMedia = "client-no-media-" + UUID.randomUUID();
+        salesEngine.process(new IncomingMessage("smak", Channel.WHATSAPP, cidNoMedia, "Info escritorio ejecutivo", null));
+
+        BotReply noRealImgs = salesEngine.process(new IncomingMessage("smak", Channel.WHATSAPP, cidNoMedia, "Tienes imagenes reales?", null));
+        assertTrue(noRealImgs.text().toLowerCase().contains("no contamos con fotos reales"));
+        assertEquals(1, noRealImgs.images().size(), "Debe compartir la foto de catálogo como alternativa transparente");
+        assertTrue(noRealImgs.images().get(0).contains("desk_catalog.jpg"));
+
+        BotReply noVideo = salesEngine.process(new IncomingMessage("smak", Channel.WHATSAPP, cidNoMedia, "Tienes video?", null));
+        assertNull(noVideo.videoUrl());
+        assertTrue(noVideo.text().toLowerCase().contains("no contamos con video"));
     }
 }
