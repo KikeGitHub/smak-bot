@@ -1508,7 +1508,9 @@ public class SalesEngineService implements ProcessMessageUseCase {
                                 : rawText;
                         String trimmedCandidate = candidateAddr != null ? candidateAddr.trim() : "";
                         String combinedWithHint = trimmedCandidate;
-                        if (draft.addressHint != null && !draft.addressHint.isBlank()
+                        // Solo combinar con addressHint si trimmedCandidate NO es ya una dirección completa válida
+                        if (!HondurasOrderValidator.isValidHondurasAddress(trimmedCandidate, location)
+                                && draft.addressHint != null && !draft.addressHint.isBlank()
                                 && !trimmedCandidate.isBlank()
                                 && !normalizeCommand(trimmedCandidate).contains(normalizeCommand(draft.addressHint))) {
                             if (HondurasOrderValidator.hasHondurasLocation(trimmedCandidate)
