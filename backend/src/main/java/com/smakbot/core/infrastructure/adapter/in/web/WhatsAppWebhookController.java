@@ -398,6 +398,14 @@ public class WhatsAppWebhookController {
             String videoUrl = (reply.videoUrl() != null && !reply.videoUrl().isBlank()) ? reply.videoUrl() : null;
 
             if (isConfirmationStep) {
+                // Si el cliente pidió fotos reales, galería o video real estando en CONFIRM,
+                // despachar primero la media adjunta y luego los botones de Confirmar / Modificar.
+                if (!images.isEmpty()) {
+                    sendNativeAlbum(config, from, images);
+                }
+                if (videoUrl != null) {
+                    notificationSenderPort.sendVideo(config, from, videoUrl, "");
+                }
                 // Enviar botones interactivos nativos de WhatsApp para confirmación táctil
                 java.util.List<NotificationSenderPort.WhatsAppButton> buttons = java.util.List.of(
                         new NotificationSenderPort.WhatsAppButton("btn_confirm", "Confirmar"),
