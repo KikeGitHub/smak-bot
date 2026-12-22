@@ -1380,7 +1380,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     } else {
                         validationError = renderCheckoutPrompt(tenant.id(), CheckoutPromptService.INVALID_PHONE,
                                 Map.of("nombre", draft.name != null ? draft.name : ""),
-                                "Por favor indícanos un número telefónico válido de 8 dígitos en Honduras (ejemplo: 9800-8559). Si solo recibe llamadas por WhatsApp, avísanos para indicarlo en la guía:");
+                                "Por favor indícanos un número telefónico válido para que Cargo Expreso pueda contactarte. Si solo recibe llamadas por WhatsApp, avísanos para indicarlo en la guía:");
                     }
                 }
                 case REQUIRES_INVOICE -> {
@@ -1635,7 +1635,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
             case ADDRESS -> renderCheckoutPrompt(tenantId, CheckoutPromptService.ASK_ADDRESS, vars,
                     "Anotado. ¿A dónde te lo enviamos? Escríbenos tu dirección como se la explicarías al repartidor, incluyendo tu ciudad o municipio (o el nombre de la Agencia Cargo Expreso si prefieres recogerlo):");
             case PHONE -> renderCheckoutPrompt(tenantId, CheckoutPromptService.ASK_PHONE, vars,
-                    "Dirección registrada. ¿A qué número telefónico de 8 dígitos te contactará Cargo Expreso? Si ese número solo recibe llamadas por WhatsApp, avísanos para dejarlo indicado en tu guía.");
+                    "Dirección registrada. ¿A qué número telefónico te contactará Cargo Expreso? Si ese número solo recibe llamadas por WhatsApp, avísanos para dejarlo indicado en tu guía.");
             case INVOICE_RTN -> renderCheckoutPrompt(tenantId, CheckoutPromptService.ASK_RTN, vars,
                     "Por favor indícanos tu número de RTN de Honduras (14 dígitos numéricos, ejemplo: 08011990123456):");
             case INVOICE_BUSINESS_NAME -> renderCheckoutPrompt(tenantId, CheckoutPromptService.ASK_BUSINESS_NAME,

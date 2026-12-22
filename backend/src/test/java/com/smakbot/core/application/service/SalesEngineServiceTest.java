@@ -502,11 +502,11 @@ class SalesEngineServiceTest {
         ));
         assertEquals(CheckoutStep.PHONE, rAddrOk.step());
 
-        // 7. Teléfono inválido (12 dígitos) -> debe quedarse en PHONE y NO saltar a factura
+        // 7. Teléfono inválido (muy corto / dígitos repetidos) -> debe quedarse en PHONE y NO saltar a factura
         BotReply rPhoneBad = salesEngine.process(new IncomingMessage(
-                "tenant-hn-muebles", Channel.WHATSAPP, cid, "678678887787", null
+                "tenant-hn-muebles", Channel.WHATSAPP, cid, "12345", null
         ));
-        assertEquals(CheckoutStep.PHONE, rPhoneBad.step(), "Debe rechazar teléfono inválido en Honduras");
+        assertEquals(CheckoutStep.PHONE, rPhoneBad.step(), "Debe rechazar teléfono inválido");
 
         // 8. Teléfono válido de 8 dígitos Honduras -> va directo a CONFIRM (no pregunta factura proactivamente)
         BotReply rPhoneOk = salesEngine.process(new IncomingMessage(

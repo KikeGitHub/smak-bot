@@ -276,16 +276,22 @@ class SalesFlowInterruptionAndPriceFirstTest {
     }
 
     @Test
-    @DisplayName("Rechaza 'muestra imagenes' como nombre y valida estrictamente 8 dígitos contiguos de teléfono en Honduras + solo watsapp")
-    void testRejectsMuestraImagenesAsNameAndStrict8DigitPhone() {
+    @DisplayName("Rechaza 'muestra imagenes' como nombre y acepta teléfonos de 8, 9, 10 u 11 dígitos sin exigir 8 + solo watsapp")
+    void testRejectsMuestraImagenesAsNameAndFlexiblePhoneLength() {
         assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidFullName("muestra imagenes"));
         assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidFullName("ver fotos"));
         assertTrue(com.smakbot.core.application.engine.HondurasOrderValidator.isValidFullName("Julio Camejo"));
 
-        // Teléfono: exactamente 8 dígitos contiguos de Honduras (prefijo 2,3,7,8,9)
-        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("9876543"), "7 dígitos debe rechazarse");
-        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("987654321"), "9 dígitos debe rechazarse");
-        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("12345678"), "prefijo 1 debe rechazarse");
+        // Teléfono: flexible en longitud (8, 9, 10, 11 dígitos), rechaza dígitos dispersos o secuencias triviales
+        assertTrue(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("9800-8559"), "8 dígitos debe aceptarse");
+        assertTrue(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("987654321"), "9 dígitos debe aceptarse");
+        assertTrue(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("5512345678"), "10 dígitos debe aceptarse");
+        assertTrue(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("+1 555 123 4567"), "11 dígitos internacional debe aceptarse");
+        assertEquals("987654321", com.smakbot.core.application.engine.HondurasOrderValidator.normalizeAndValidatePhone("987654321").orElseThrow());
+        assertEquals("5512345678", com.smakbot.core.application.engine.HondurasOrderValidator.normalizeAndValidatePhone("5512345678").orElseThrow());
+        assertEquals("9800-8559", com.smakbot.core.application.engine.HondurasOrderValidator.normalizeAndValidatePhone("+504 9800-8559").orElseThrow());
+        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("12345678"), "secuencia trivial 12345678 debe rechazarse");
+        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("99999999"), "dígitos repetidos deben rechazarse");
         assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("casa 22 tel 987654"), "dígitos dispersos no deben concatenarse");
         assertTrue(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("34534534 solo watsapp"));
         assertTrue(com.smakbot.core.application.engine.HondurasOrderValidator.isWhatsappOnlyMention("34534534 solo watsapp"));

@@ -32,7 +32,7 @@ Extrae en `draft` todos los datos válidos que dé el cliente en cualquier orden
 1. `NAME` -> `draft.customerName`: nombre y apellido real (ej. Carlos Mendoza). Rechaza preguntas, saludos o números como nombre.
 2. `QUANTITY` -> `draft.quantity`: entero positivo. Valida stock real en BD y aplica regla de mayoreo antes de pedir dirección.
 3. `ADDRESS` -> `draft.deliveryAddress` (`draft.agencyPickup = true` si pide agencia): dirección con barrio/colonia y ciudad/municipio, enlace de Google Maps o Agencia Cargo Expreso. PROHIBIDO decir `"GPS"`.
-4. `PHONE` -> `draft.customerPhone`: 8 dígitos de Honduras (ej. 9800-8559). Pídele avisar si solo recibe llamadas por WhatsApp.
+4. `PHONE` -> `draft.customerPhone`: número telefónico de contacto (sin exigir cantidad fija de dígitos; acepta 8, 9, 10, 11 o formato internacional). Pídele avisar si solo recibe llamadas por WhatsApp.
 5. Variante/color opcional -> `draft.selectedColor`: guárdalo si el cliente eligió un color disponible.
 6. Facturación opcional: PROHIBIDO preguntar por factura o RTN; solo entra a `INVOICE_RTN` (14 dígitos) / `INVOICE_BUSINESS_NAME` si el cliente la pide expresamente.
 7. `CONFIRM`: presenta el resumen limpio en texto plano (sin asteriscos, sin emojis y sin mencionar factura si no la pidió) con producto, color si eligió, cantidad, total en `L.`, envío gratis, pago contra entrega, entrega y teléfono, pidiendo escribir `Confirmar`.

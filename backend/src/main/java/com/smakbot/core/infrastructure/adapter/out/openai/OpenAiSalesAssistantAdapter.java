@@ -1173,14 +1173,14 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                 boolean isAgency = HondurasOrderValidator.isAgencyAddress(addr);
                 DraftUpdate du = new DraftUpdate(c.productSku, null, null, addr, isAgency, null, null, null, null);
                 return new AssistantDecision(
-                        "Dirección registrada.\n\n¿A qué número telefónico de 8 dígitos en Honduras (que reciba llamadas directas) te contactará el repartidor de Cargo Expreso?",
+                        "Dirección registrada.\n\n¿A qué número telefónico te contactará Cargo Expreso? Si ese número solo recibe llamadas por WhatsApp, avísanos para dejarlo indicado en tu guía.",
                         CheckoutStep.PHONE, c.productSku, false, false, false, false, du, MessageIntent.PROVIDE_CHECKOUT_DATA);
             }
             case PHONE -> {
                 Optional<String> validPhone = HondurasOrderValidator.normalizeAndValidatePhone(raw);
                 if (validPhone.isEmpty()) {
                     return new AssistantDecision(
-                            "Por favor compárteme un número telefónico válido en Honduras de 8 dígitos que reciba llamadas directas (ejemplo: 9800-8559):",
+                            "Por favor indícanos un número telefónico válido para que Cargo Expreso pueda contactarte. Si solo recibe llamadas por WhatsApp, avísanos para indicarlo en la guía:",
                             CheckoutStep.PHONE, c.productSku, false, false, false, false, null, MessageIntent.PROVIDE_CHECKOUT_DATA);
                 }
                 boolean wantsInvoice = c.requiresInvoice || HondurasOrderValidator.explicitInvoiceRequested(raw);
@@ -1443,7 +1443,7 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
             case NAME -> "Para continuar con tu pedido de " + c.productName + ", ¿cuál es tu nombre completo (con apellido)?";
             case QUANTITY -> "Ya tenemos tu nombre (" + c.name + "). ¿Cuántas unidades de " + c.productName + " deseas ordenar?";
             case ADDRESS -> "Para enviártelo gratis por Cargo Expreso, ¿cuál es tu dirección en Honduras (Ciudad, Colonia/Barrio, Calle/Referencia o Agencia CAEX)?";
-            case PHONE -> "Solo nos falta tu número telefónico de 8 dígitos que reciba llamadas directas de Cargo Expreso:";
+            case PHONE -> "Solo nos falta tu número telefónico para que Cargo Expreso pueda contactarte (si solo recibe llamadas por WhatsApp, avísanos):";
             case INVOICE_RTN -> "Compárteme por favor tu RTN de Honduras (14 dígitos numéricos):";
             case INVOICE_BUSINESS_NAME -> "RTN registrado (" + c.rtn + "). ¿Cuál es el Nombre o Razón Social de la empresa?";
             case CONFIRM, REQUIRES_INVOICE -> "Escribe Confirmar cuando estés listo para finalizar tu pedido de " + c.productName + ".";

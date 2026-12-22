@@ -119,16 +119,16 @@ public class CheckoutPromptService {
                     ASK_PHONE,
                     "Captura de Datos",
                     "Pedir número telefónico",
-                    "Mensaje para pedir el número de 8 dígitos e indicar que avise si solo recibe llamadas por WhatsApp.",
-                    "Dirección registrada. ¿A qué número telefónico de 8 dígitos te contactará Cargo Expreso? Si ese número solo recibe llamadas por WhatsApp, avísanos para dejarlo indicado en tu guía.",
+                    "Mensaje para pedir el número telefónico e indicar que avise si solo recibe llamadas por WhatsApp.",
+                    "Dirección registrada. ¿A qué número telefónico te contactará Cargo Expreso? Si ese número solo recibe llamadas por WhatsApp, avísanos para dejarlo indicado en tu guía.",
                     List.of("{nombre}", "{direccion}")
             ),
             new PromptSpec(
                     INVALID_PHONE,
                     "Captura de Datos",
-                    "Teléfono inválido (formato 8 dígitos)",
-                    "Mensaje cuando el número ingresado no cumple el formato de 8 dígitos de Honduras.",
-                    "Por favor indícanos un número telefónico válido de 8 dígitos en Honduras (ejemplo: 9800-8559). Si solo recibe llamadas por WhatsApp, avísanos para indicarlo en la guía:",
+                    "Teléfono inválido",
+                    "Mensaje cuando el número ingresado no es un teléfono válido.",
+                    "Por favor indícanos un número telefónico válido para que Cargo Expreso pueda contactarte. Si solo recibe llamadas por WhatsApp, avísanos para indicarlo en la guía:",
                     List.of("{nombre}")
             ),
 

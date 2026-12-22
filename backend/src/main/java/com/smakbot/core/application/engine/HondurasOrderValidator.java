@@ -17,9 +17,8 @@ public final class HondurasOrderValidator {
 
     private static final Pattern ALPHA_WORD = Pattern.compile(".*\\p{L}{2,}.*");
     private static final Pattern CONTAINS_DIGIT = Pattern.compile(".*\\d.*");
-    private static final Pattern HN_PHONE_PREFIX = Pattern.compile("^[23789]\\d{7}$");
-    private static final Pattern HN_PHONE_CONTIGUOUS = Pattern.compile("(?<!\\d)(?:\\+?504[\\s-]?)?([23789]\\d{3}[\\s-]?\\d{4})(?!\\d)");
-    private static final Pattern LONG_DIGIT_RUN = Pattern.compile("\\d{9,}");
+    private static final Pattern URL_PATTERN = Pattern.compile("https?://\\S+|www\\.\\S+", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PHONE_CONTIGUOUS = Pattern.compile("(?<![\\d.])(\\+?\\(?\\d(?:[\\s\\-()]?\\d){6,14})(?![\\d.])");
     private static final Pattern REPEATED_DIGITS = Pattern.compile("^(\\d)\\1+$");
     private static final Pattern RTN_14_DIGITS = Pattern.compile("^\\d{14}$");
 
@@ -285,26 +284,30 @@ public final class HondurasOrderValidator {
 
     public static Optional<String> normalizeAndValidatePhone(String raw) {
         if (raw == null || raw.isBlank()) return Optional.empty();
-        // Rechazar secuencias largas de dígitos (ej. 9, 10, 14 dígitos) salvo prefijo exacto 504 + 8 dígitos
-        Matcher longRun = LONG_DIGIT_RUN.matcher(raw);
-        while (longRun.find()) {
-            String run = longRun.group();
-            if (!(run.length() == 11 && run.startsWith("504"))) {
-                return Optional.empty();
-            }
-        }
-        Matcher m = HN_PHONE_CONTIGUOUS.matcher(raw);
+        // Ignorar URLs (ej. enlaces de Google Maps con coordenadas numéricas)
+        String cleaned = URL_PATTERN.matcher(raw).replaceAll(" ");
+        Matcher m = PHONE_CONTIGUOUS.matcher(cleaned);
         if (!m.find()) {
             return Optional.empty();
         }
-        String digits = m.group(1).replaceAll("\\D", "");
-        if (!HN_PHONE_PREFIX.matcher(digits).matches()) {
+        String matched = m.group(1).trim();
+        boolean hasPlus = matched.startsWith("+");
+        String digits = matched.replaceAll("\\D", "");
+        if (digits.length() < 7 || digits.length() > 15) {
             return Optional.empty();
         }
         if (REPEATED_DIGITS.matcher(digits).matches() || "12345678".equals(digits) || "87654321".equals(digits)) {
             return Optional.empty();
         }
-        return Optional.of(digits.substring(0, 4) + "-" + digits.substring(4));
+        // Formato amigable XXXX-XXXX para números locales de 8 dígitos o +504 + 8 dígitos
+        if (digits.length() == 11 && digits.startsWith("504")) {
+            String local = digits.substring(3);
+            return Optional.of(local.substring(0, 4) + "-" + local.substring(4));
+        }
+        if (digits.length() == 8 && !hasPlus) {
+            return Optional.of(digits.substring(0, 4) + "-" + digits.substring(4));
+        }
+        return Optional.of(hasPlus ? "+" + digits : digits);
     }
 
     public static boolean isValidHondurasPhone(String raw) {
