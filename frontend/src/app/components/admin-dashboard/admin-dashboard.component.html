@@ -1413,6 +1413,14 @@
         <input [(ngModel)]="prodKeywordsText" name="keywords" placeholder="silla gamer, gamer, reclinable, negro" class="control">
       </label>
 
+      <label class="field">
+        <span class="field-label">Información adicional y preguntas frecuentes (IA)</span>
+        <span class="hint">Detalles extra, armado, materiales, cuidados o respuestas frecuentes de este artículo que la IA tomará en cuenta</span>
+        <textarea [(ngModel)]="editingProduct.description" name="description" rows="4"
+          placeholder="Ej: Incluye tornillería y manual de armado. Estantes regulables en altura. Ideal para interiores."
+          class="control"></textarea>
+      </label>
+
       <!-- SECCIÓN: MULTIMEDIA DEL PRODUCTO EN 3 BLOQUES (CATÁLOGO / FOTOS REALES / VIDEO REAL) -->
       <div class="field image-upload-section">
         <div class="image-section-header">

@@ -687,6 +687,13 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
             if (p.colors() != null && !p.colors().isBlank()) {
                 sb.append(" | Colores=").append(p.colors());
             }
+            if (p.description() != null && !p.description().isBlank()) {
+                String desc = p.description().replaceAll("\\s+", " ").trim();
+                if (desc.length() > 600) {
+                    desc = desc.substring(0, 600) + "...";
+                }
+                sb.append(" | InfoAdicional=").append(desc);
+            }
             sb.append("\n");
         }
         sb.append("</verified_catalog_context>\n");
@@ -971,7 +978,7 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
         }
         if (containsAny(norm, "descuento", "rebaja", "mejor precio", "por mayor", "mayoreo", "lo menos", "ultimo precio",
                 "mejoras precio", "mejora precio", "mejorar precio", "rebajas", "descuentos", "menos precio")) {
-            String reply = "Los precios publicados en nuestro catálogo son fijos y finales para pedidos de hasta 4 piezas; no realizamos rebajas ni descuentos adicionales. Todos cuentan con envío gratis en Honduras vía Cargo Expreso y pago contra entrega.";
+            String reply = "Los precios publicados en nuestro catálogo son fijos y finales; no realizamos rebajas ni descuentos adicionales. Todos cuentan con envío gratis en Honduras vía Cargo Expreso y pago contra entrega.";
             if (session.inCheckout()) {
                 reply += "\n\n" + buildCheckoutResumePrompt(session);
             }

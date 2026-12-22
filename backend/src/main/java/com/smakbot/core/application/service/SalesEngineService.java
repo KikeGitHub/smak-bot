@@ -386,7 +386,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 session.setStep(nextStep);
                 String priceLead = "El precio de " + selectedProduct.name() + " es "
                         + Money.lempiras(selectedProduct.salePrice()) + ". ";
-                replyText = priceLead + "Los precios publicados en nuestro catálogo son fijos y finales para pedidos de hasta 4 piezas; no realizamos rebajas ni descuentos adicionales. Todos cuentan con envío gratis en Honduras vía Cargo Expreso y pago contra entrega.\n\n"
+                replyText = priceLead + "Los precios publicados en nuestro catálogo son fijos y finales; no realizamos rebajas ni descuentos adicionales. Todos cuentan con envío gratis en Honduras vía Cargo Expreso y pago contra entrega.\n\n"
                         + "¿Deseas ordenar? Por favor compárteme tu nombre completo (nombre y apellido) para apartar tu pedido:";
             } else {
                 session.handoverToHuman();
@@ -685,7 +685,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 String priceLead = selectedProduct != null
                         ? "El precio de " + selectedProduct.name() + " es " + Money.lempiras(selectedProduct.salePrice()) + ". "
                         : "";
-                replyText = priceLead + "Los precios publicados en nuestro catálogo son fijos y finales para pedidos de hasta 4 piezas; no realizamos rebajas ni descuentos adicionales. Todos nuestros modelos cuentan con envío gratis en Honduras vía Cargo Expreso y pago contra entrega.";
+                replyText = priceLead + "Los precios publicados en nuestro catálogo son fijos y finales; no realizamos rebajas ni descuentos adicionales. Todos nuestros modelos cuentan con envío gratis en Honduras vía Cargo Expreso y pago contra entrega.";
                 if (session.inCheckout()) {
                     replyText += "\n\n" + buildPromptForStep(nextStep, session.getCheckout());
                 }
@@ -732,6 +732,20 @@ public class SalesEngineService implements ProcessMessageUseCase {
 
         // Sanitización suprema: sin emojis, sin negritas/asteriscos, sin "Fíjate que", sin SKUs
         replyText = HondurasDeliveryPolicy.sanitizeCustomerReply(replyText);
+
+        // No mencionar "para pedidos de 1 a 4 unidades / hasta 4 piezas" en respuestas normales (solo cuando pidan >4 o mayoreo)
+        if (replyText != null && !replyText.isBlank()) {
+            Integer askedQty = parseQuantityFromText(rawText);
+            boolean askedMoreThan4OrWholesale = (askedQty != null && askedQty > 4)
+                    || containsAny(normText, "mayoreo", "por mayor", "mayorista");
+            if (!askedMoreThan4OrWholesale && nextStep != CheckoutStep.HUMAN) {
+                replyText = replyText
+                        .replaceAll("(?iu)\\s+para\\s+pedidos\\s+de\\s+(?:hasta|1\\s+a)\\s+4\\s+(?:unidades|piezas|productos)(?:\\s+individuales)?", "")
+                        .replaceAll("(?iu)\\s+de\\s+1\\s+a\\s+4\\s+(?:unidades|piezas|productos)(?:\\s+individuales)?", "")
+                        .replaceAll("(?iu)\\s+en\\s+pedidos\\s+de\\s+(?:hasta|1\\s+a)\\s+4\\s+(?:unidades|piezas|productos)(?:\\s+individuales)?", "")
+                        .replaceAll("(?iu)\\s+hasta\\s+4\\s+(?:unidades|piezas|productos)(?:\\s+individuales)?", "");
+            }
+        }
 
         // Consultar directamente la ficha fresca en PostgreSQL para validar precio real, fotos reales y video real actualizados
         if (selectedProduct != null) {

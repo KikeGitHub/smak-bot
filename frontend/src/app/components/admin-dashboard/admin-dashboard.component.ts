@@ -506,6 +506,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     return {
       sku: '',
       name: '',
+      description: '',
       regularPrice: 0,
       salePrice: 0,
       stock: 0,
@@ -574,6 +575,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     const toSave: ProductDTO = {
       ...this.editingProduct,
       sku: this.editingProduct.sku.trim().toUpperCase(),
+      description: (this.editingProduct.description || '').trim(),
       keywords,
       images: images.length ? images : (this.editingProduct.images || []),
       realImages,

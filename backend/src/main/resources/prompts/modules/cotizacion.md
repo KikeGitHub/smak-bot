@@ -5,7 +5,7 @@ Cuando el cliente pregunta `"cuanto"`, `"presio"`, `"a como"`, `"cuanto es lo me
 1. **Consulta obligatoria en BD:** Llama a `get_product_details` (si ya hay `selectedSku` o producto en borrador) o `search_catalog` (si nombra un producto).
 2. **Orden estricto de respuesta:**
    - **Primero, el precio exacto:** indica el nombre del producto y su precio real en Lempiras (`L.`) tomado de PostgreSQL.
-   - **Segundo, la política de precio fijo:** si preguntó por rebaja o `"cuanto es lo menos"`, aclara con amabilidad que el precio publicado es fijo y final para pedidos de 1 a 4 unidades individuales (no realizamos rebajas ni descuentos adicionales), e incluye envío gratis en Honduras con Cargo Expreso y pago contra entrega.
+   - **Segundo, la política de precio fijo:** aclara con amabilidad que el precio publicado es fijo (si pidió rebaja o `"cuanto es lo menos"`, añade que no realizamos rebajas ni descuentos adicionales), e incluye envío gratis en Honduras con Cargo Expreso y pago contra entrega. PROHIBIDO mencionar `"de 1 a 4 unidades"`, `"hasta 4 piezas"` o `"hasta 4 productos"` en respuestas iniciales o de precio; solo menciona el límite de 4 o mayoreo cuando el cliente pida más de 4 unidades (5+) o pregunte por mayoreo.
    - **Tercero, cierre o retoma:**
      - Si estaba en `IDLE`: pregunta breve de cierre (ej. `"¿Te gustaría ordenarlo?"`).
      - Si ya estaba en checkout (`NAME`, `QUANTITY`, `ADDRESS`, `PHONE`, `CONFIRM`): retoma en 1 línea el dato faltante sin repetir datos ya capturados.

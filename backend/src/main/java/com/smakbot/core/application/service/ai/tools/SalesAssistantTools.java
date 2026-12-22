@@ -146,8 +146,8 @@ public class SalesAssistantTools {
         result.put("colors", product.colors() != null ? product.colors() : "Único");
         result.put("category", product.category() != null ? product.category() : "General");
         result.put("wholesaleRule", isSet
-                ? "Línea SET: mayoreo a partir de 2 unidades (transferir a especialista de mayoreo)."
-                : "Producto individual: precio fijo de 1 a 4 piezas; mayoreo a partir de 5 piezas.");
+                ? "Línea SET: mayoreo a partir de 2 unidades (solo mencionar si pide 2+ sets)."
+                : "No mencionar '1 a 4 piezas' ni 'hasta 4' en cotizaciones normales; solo activar mayoreo si pide 5 o más piezas.");
         result.put("catalogPhotosCount", product.images().size());
         result.put("hasCatalogPhotos", !product.images().isEmpty());
         result.put("realPhotosCount", product.realImages().size());
