@@ -2087,6 +2087,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
     ) {
         if (rawText == null || rawText.isBlank()) return Optional.empty();
         if (rawText.contains("?") || rawText.contains("¿")) return Optional.empty();
+        if (isPhotoQuery(normText) || isRealPhotosQuery(normText) || isVideoQuery(normText)) return Optional.empty();
         if (isCheckoutQuestion(rawText, normText, prevStep, null)) return Optional.empty();
         if (looksLikeAddressText(rawText)) return Optional.empty();
         if (HondurasOrderValidator.isValidFullName(rawText)) return Optional.empty();

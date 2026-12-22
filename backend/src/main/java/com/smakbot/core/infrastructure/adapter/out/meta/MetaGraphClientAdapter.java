@@ -119,9 +119,12 @@ public class MetaGraphClientAdapter implements NotificationSenderPort {
 
         try {
             String url = String.format("%s/%s/messages", graphBaseUrl, config.phoneNumberId());
+            boolean captionTooLong = formattedCaption != null && formattedCaption.length() > 1024;
+            String inlineCaption = (!captionTooLong && formattedCaption != null && !formattedCaption.isBlank())
+                    ? formattedCaption : "";
 
-            Map<String, Object> imagePayload = (formattedCaption != null && !formattedCaption.isBlank())
-                    ? Map.of("link", imageUrl, "caption", formattedCaption)
+            Map<String, Object> imagePayload = !inlineCaption.isBlank()
+                    ? Map.of("link", imageUrl, "caption", inlineCaption)
                     : Map.of("link", imageUrl);
             Map<String, Object> payload = Map.of(
                     "messaging_product", "whatsapp",
@@ -140,6 +143,9 @@ public class MetaGraphClientAdapter implements NotificationSenderPort {
                     .toBodilessEntity();
 
             log.info("Imagen enviada con éxito vía Meta a {} (orig: {})", recipient, to);
+            if (captionTooLong) {
+                sendText(config, recipient, caption);
+            }
         } catch (Exception ex) {
             log.error("Error al enviar imagen vía Meta Graph API a {} (orig: {}): {}", recipient, to, ex.getMessage());
             // Fallback de resiliencia: si falla la imagen (e.g. CDN no accesible), asegurar que el cliente reciba la respuesta en texto
@@ -167,10 +173,13 @@ public class MetaGraphClientAdapter implements NotificationSenderPort {
 
         try {
             String url = String.format("%s/%s/messages", graphBaseUrl, config.phoneNumberId());
+            boolean captionTooLong = formattedCaption != null && formattedCaption.length() > 1024;
+            String inlineCaption = (!captionTooLong && formattedCaption != null && !formattedCaption.isBlank())
+                    ? formattedCaption : "";
 
-            Map<String, Object> videoObj = formattedCaption.isBlank()
+            Map<String, Object> videoObj = inlineCaption.isBlank()
                     ? Map.of("link", videoUrl)
-                    : Map.of("link", videoUrl, "caption", formattedCaption);
+                    : Map.of("link", videoUrl, "caption", inlineCaption);
 
             Map<String, Object> payload = Map.of(
                     "messaging_product", "whatsapp",
@@ -189,6 +198,9 @@ public class MetaGraphClientAdapter implements NotificationSenderPort {
                     .toBodilessEntity();
 
             log.info("Video enviado con éxito vía Meta a {} (orig: {})", recipient, to);
+            if (captionTooLong) {
+                sendText(config, recipient, caption);
+            }
         } catch (Exception ex) {
             log.error("Error al enviar video vía Meta Graph API a {} (orig: {}): {}", recipient, to, ex.getMessage());
             if (caption != null && !caption.isBlank()) {

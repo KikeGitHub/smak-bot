@@ -233,6 +233,8 @@ public final class HondurasOrderValidator {
                 Map.entry("san pedro", "San Pedro Sula"),
                 Map.entry("sps", "San Pedro Sula"),
                 Map.entry("tegucigalpa", "Tegucigalpa"),
+                Map.entry("tgu", "Tegucigalpa"),
+                Map.entry("comayaguela", "Comayagüela"),
                 Map.entry("la ceiba", "La Ceiba"),
                 Map.entry("puerto cortes", "Puerto Cortés"),
                 Map.entry("choloma", "Choloma"),
@@ -243,10 +245,38 @@ public final class HondurasOrderValidator {
                 Map.entry("danli", "Danlí"),
                 Map.entry("siguatepeque", "Siguatepeque"),
                 Map.entry("juticalpa", "Juticalpa"),
-                Map.entry("villanueva", "Villanueva")
+                Map.entry("villanueva", "Villanueva"),
+                Map.entry("tela", "Tela"),
+                Map.entry("la lima", "La Lima"),
+                Map.entry("omoa", "Omoa"),
+                Map.entry("cofradia", "Cofradía"),
+                Map.entry("catacamas", "Catacamas"),
+                Map.entry("olanchito", "Olanchito"),
+                Map.entry("tocoa", "Tocoa"),
+                Map.entry("saba", "Sabá"),
+                Map.entry("trujillo", "Trujillo"),
+                Map.entry("santa barbara", "Santa Bárbara"),
+                Map.entry("gracias", "Gracias"),
+                Map.entry("la esperanza", "La Esperanza"),
+                Map.entry("intibuca", "Intibucá"),
+                Map.entry("la paz", "La Paz"),
+                Map.entry("marcala", "Marcala"),
+                Map.entry("nacaome", "Nacaome"),
+                Map.entry("san lorenzo", "San Lorenzo"),
+                Map.entry("el paraiso", "El Paraíso"),
+                Map.entry("ocotepeque", "Ocotepeque"),
+                Map.entry("yoro", "Yoro"),
+                Map.entry("roatan", "Roatán"),
+                Map.entry("utila", "Útila"),
+                Map.entry("guanaja", "Guanaja"),
+                Map.entry("talanga", "Talanga"),
+                Map.entry("valle de angeles", "Valle de Ángeles"),
+                Map.entry("santa lucia", "Santa Lucía"),
+                Map.entry("santa cruz de yojoa", "Santa Cruz de Yojoa")
         );
+        String padded = " " + norm + " ";
         for (Map.Entry<String, String> e : cities.entrySet()) {
-            if (norm.contains(e.getKey())) {
+            if (padded.contains(" " + e.getKey() + " ")) {
                 return Optional.of(e.getValue());
             }
         }
