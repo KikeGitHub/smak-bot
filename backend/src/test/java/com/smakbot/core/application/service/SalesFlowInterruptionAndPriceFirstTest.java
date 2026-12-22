@@ -310,4 +310,33 @@ class SalesFlowInterruptionAndPriceFirstTest {
         assertEquals(3, sessionStore.get(sessionId).getCheckout().quantity);
         assertEquals(CheckoutStep.NAME, rQty.step());
     }
+
+    @Test
+    @DisplayName("Guardia anti-alucinación de precios corrige L.2,500 inventado a L.2,099 real de BD y respeta múltiplos/comparaciones reales")
+    void testPriceHallucinationGuardReplacesInventedPriceWithRealDbPrice() {
+        Product estanteria = new Product(
+                UUID.randomUUID(),
+                "smak", "ART0006", "Estantería de Madera Estructura de Hierro Organizador Multiusos",
+                "Estantería 5 niveles", new BigDecimal("2999.00"), new BigDecimal("2099.00"),
+                27, "120x30x180 cm", "80 kg", "Madera y Negro", "Estanterías",
+                List.of("estanteria", "estante", "madera", "hierro"),
+                List.of("https://example.com/estanteria.jpg"),
+                true
+        );
+        List<Product> catalog = List.of(gamerChair, estanteria);
+
+        // 1. Caso exacto reportado: GPT alucina L.2,500 cuando en BD cuesta L.2,099
+        String hallucinated = "La Estantería de madera y hierro cuesta L.2,500. El precio es fijo y final.";
+        String fixed = salesEngine.guardReplyPricesAgainstDb(hallucinated, estanteria, catalog, null);
+        assertTrue(fixed.contains("L.2,099"), "Debe corregir L.2,500 a L.2,099: " + fixed);
+        assertFalse(fixed.contains("2,500"), "No debe quedar el precio alucinado: " + fixed);
+
+        // 2. Cotización real por 2 unidades (2 x 2,099 = 4,198) NO debe alterarse
+        String multiUnit = "Por 2 unidades el total es L.4,198 (L.2,099 cada una).";
+        assertEquals(multiUnit, salesEngine.guardReplyPricesAgainstDb(multiUnit, estanteria, catalog, null));
+
+        // 3. Comparación con otro producto real del catálogo (Silla Gamer L.1,899) NO debe alterarse
+        String comparison = "La Silla Gamer Smak cuesta L.1,899 y la Estantería cuesta L.2,099.";
+        assertEquals(comparison, salesEngine.guardReplyPricesAgainstDb(comparison, estanteria, catalog, null));
+    }
 }

@@ -16,6 +16,8 @@ import com.smakbot.core.domain.ports.out.AiSalesAssistantPort.RuleContext;
 import com.smakbot.core.infrastructure.persistence.repository.SpringDataBotRuleRepository;
 import com.smakbot.core.infrastructure.persistence.repository.SpringDataCampaignRepository;
 import com.smakbot.core.infrastructure.persistence.repository.SpringDataSynonymRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -27,9 +29,11 @@ import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -45,6 +49,8 @@ import java.util.regex.Pattern;
  */
 @Service
 public class SalesEngineService implements ProcessMessageUseCase {
+
+    private static final Logger log = LoggerFactory.getLogger(SalesEngineService.class);
 
     private static final Set<String> RESET_COMMANDS = Set.of(
             "reiniciar", "reset", "menu", "inicio", "empezar de nuevo", "volver a empezar", "reinicio"
@@ -306,8 +312,15 @@ public class SalesEngineService implements ProcessMessageUseCase {
             selectedProduct = null;
             session.setSelectedSku(null);
         } else {
+            Product explicitVisionProduct = resolveExplicitVisionSku(rawText, catalog).orElse(null);
             selectedProduct = resolveProductBySku(decision.selectedSku(), catalog)
-                    .orElseGet(() -> resolveProductBySku(session.getSelectedSku(), catalog).orElse(null));
+                    .orElse(explicitVisionProduct);
+            if (selectedProduct == null) {
+                selectedProduct = resolveProductBySku(session.getSelectedSku(), catalog).orElse(null);
+            }
+            if (explicitVisionProduct != null && (decision.selectedSku() == null || decision.selectedSku().isBlank())) {
+                selectedProduct = explicitVisionProduct;
+            }
             if (selectedProduct == null && session.getCheckout() != null) {
                 selectedProduct = resolveProductBySku(session.getCheckout().productSku, catalog).orElse(null);
             }
@@ -562,7 +575,11 @@ public class SalesEngineService implements ProcessMessageUseCase {
                         } else if (justEnteredConfirm) {
                             replyText = buildConciseOrderSummary(tenantId, draft);
                         } else if (isQuestion && !replyText.isBlank()) {
-                            if (!replyText.toLowerCase(Locale.ROOT).contains("confirm")) {
+                            String replyLowerConfirm = replyText.toLowerCase(Locale.ROOT);
+                            boolean asksAnotherField = replyLowerConfirm.contains("nombre completo")
+                                    || replyLowerConfirm.contains("dirección")
+                                    || replyLowerConfirm.contains("número telefónico");
+                            if (!replyLowerConfirm.contains("confirm") && !asksAnotherField) {
                                 replyText = replyText.trim() + "\n\nEscribe Confirmar si deseas registrar tu pedido.";
                             }
                         } else if (!replyText.toLowerCase(Locale.ROOT).contains("confirm")) {
@@ -716,9 +733,10 @@ public class SalesEngineService implements ProcessMessageUseCase {
         // Sanitización suprema: sin emojis, sin negritas/asteriscos, sin "Fíjate que", sin SKUs
         replyText = HondurasDeliveryPolicy.sanitizeCustomerReply(replyText);
 
-        // Consultar directamente la ficha fresca en PostgreSQL para validar fotos reales y video real actualizados
+        // Consultar directamente la ficha fresca en PostgreSQL para validar precio real, fotos reales y video real actualizados
         if (selectedProduct != null) {
             selectedProduct = resolveFreshProductFromDb(tenantId, selectedProduct.sku(), selectedProduct);
+            replyText = guardReplyPricesAgainstDb(replyText, selectedProduct, catalog, session.getCheckout());
         }
 
         // 11. Selección estricta de imágenes de catálogo (por default), fotos reales y video real (SOLO bajo solicitud del cliente)
@@ -932,6 +950,90 @@ public class SalesEngineService implements ProcessMessageUseCase {
         if (humanHandoffNotifier != null) {
             humanHandoffNotifier.clearHandoffNotification(tenantId, sessionId);
         }
+    }
+
+    private Optional<Product> resolveExplicitVisionSku(String rawText, List<Product> catalog) {
+        if (rawText == null || rawText.isBlank() || catalog == null || catalog.isEmpty()) {
+            return Optional.empty();
+        }
+        Matcher m = Pattern.compile("(?i)Quiero el producto con SKU\\s+([A-Za-z0-9\\-]+)").matcher(rawText);
+        if (m.find()) {
+            return resolveProductBySku(m.group(1), catalog);
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Guardia determinista anti-alucinación de precios:
+     * Verifica que cualquier precio "L.X,XXX" emitido por el LLM coincida con el precio real en BD
+     * del producto seleccionado (unitario o múltiplo por cantidad) o de otro producto real mencionado.
+     * Si el LLM inventó un precio (ej. L.2,500 cuando en BD cuesta L.2,099), lo corrige automáticamente.
+     */
+    String guardReplyPricesAgainstDb(String replyText, Product selectedProduct, List<Product> catalog, CheckoutDraft draft) {
+        if (replyText == null || replyText.isBlank() || selectedProduct == null || selectedProduct.salePrice() == null) {
+            return replyText;
+        }
+        Set<Long> allowedPrices = new LinkedHashSet<>();
+        long unitPrice = selectedProduct.salePrice().setScale(0, java.math.RoundingMode.HALF_UP).longValue();
+        allowedPrices.add(unitPrice);
+        if (selectedProduct.regularPrice() != null) {
+            allowedPrices.add(selectedProduct.regularPrice().setScale(0, java.math.RoundingMode.HALF_UP).longValue());
+        }
+        for (int q = 2; q <= 10; q++) {
+            allowedPrices.add(unitPrice * q);
+        }
+        if (draft != null) {
+            if (draft.unitPrice != null) {
+                allowedPrices.add(draft.unitPrice.setScale(0, java.math.RoundingMode.HALF_UP).longValue());
+            }
+            if (draft.total != null) {
+                allowedPrices.add(draft.total.setScale(0, java.math.RoundingMode.HALF_UP).longValue());
+            }
+        }
+        if (catalog != null) {
+            String normReply = normalizeCommand(replyText);
+            for (Product p : catalog) {
+                if (!p.active() || p.salePrice() == null) continue;
+                String pNameNorm = normalizeCommand(p.name());
+                boolean mentioned = !pNameNorm.isBlank() && (normReply.contains(pNameNorm)
+                        || Arrays.stream(pNameNorm.split("\\s+"))
+                                .filter(tok -> tok.length() >= 5 && !tok.equals("silla") && !tok.equals("negro") && !tok.equals("madera") && !tok.equals("hierro"))
+                                .anyMatch(normReply::contains));
+                if (mentioned) {
+                    long pSale = p.salePrice().setScale(0, java.math.RoundingMode.HALF_UP).longValue();
+                    allowedPrices.add(pSale);
+                    if (p.regularPrice() != null) {
+                        allowedPrices.add(p.regularPrice().setScale(0, java.math.RoundingMode.HALF_UP).longValue());
+                    }
+                }
+            }
+        }
+
+        Pattern pricePattern = Pattern.compile("L\\.\\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{3,6})(?:\\.([0-9]{2}))?");
+        Matcher matcher = pricePattern.matcher(replyText);
+        StringBuffer sb = new StringBuffer();
+        boolean replacedAny = false;
+        String correctFormatted = Money.lempiras(selectedProduct.salePrice());
+        while (matcher.find()) {
+            String digitsOnly = matcher.group(1).replace(",", "");
+            long mentionedValue;
+            try {
+                mentionedValue = Long.parseLong(digitsOnly);
+            } catch (NumberFormatException ex) {
+                continue;
+            }
+            if (!allowedPrices.contains(mentionedValue)) {
+                log.warn("Guardia anti-alucinación de precio [SKU={}]: reemplazado '{}' por '{}' en respuesta del asistente.",
+                        selectedProduct.sku(), matcher.group(0), correctFormatted);
+                matcher.appendReplacement(sb, Matcher.quoteReplacement(correctFormatted));
+                replacedAny = true;
+            }
+        }
+        if (!replacedAny) {
+            return replyText;
+        }
+        matcher.appendTail(sb);
+        return sb.toString();
     }
 
     private Integer extractFirstPositiveInt(String text) {
