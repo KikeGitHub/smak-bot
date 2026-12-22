@@ -2604,6 +2604,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
         if (rawText == null || rawText.isBlank()) return false;
         if (looksLikeAddressText(rawText)) return false;
         String cleaned = NON_QTY_UNIT_AFTER_NUMBER.matcher(rawText).replaceAll(" ");
+        cleaned = cleaned.replaceAll("(?i)\\b(quiero|kiero|dame|necesito|ponme|llevo|serian)(\\d{1,2})\\b", "$1 $2");
         if (STANDALONE_QTY_DIGITS.matcher(cleaned).find()) return true;
         String norm = normalizeCommand(cleaned);
         return WORD_DOS.matcher(norm).find()
@@ -2620,6 +2621,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
         if (rawText == null || rawText.isBlank()) return null;
         if (looksLikeAddressText(rawText)) return null;
         String cleaned = NON_QTY_UNIT_AFTER_NUMBER.matcher(rawText).replaceAll(" ");
+        cleaned = cleaned.replaceAll("(?i)\\b(quiero|kiero|dame|necesito|ponme|llevo|serian)(\\d{1,2})\\b", "$1 $2");
         Matcher m = STANDALONE_QTY_DIGITS.matcher(cleaned);
         if (m.find()) {
             try {

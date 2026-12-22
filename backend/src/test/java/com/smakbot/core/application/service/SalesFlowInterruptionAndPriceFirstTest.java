@@ -274,4 +274,34 @@ class SalesFlowInterruptionAndPriceFirstTest {
         int secondReg = firstReg >= 0 ? r2.text().toLowerCase().indexOf("dirección registrada", firstReg + 1) : -1;
         assertEquals(-1, secondReg, "No debe repetir 'Dirección registrada' dos veces: " + r2.text());
     }
+
+    @Test
+    @DisplayName("Rechaza 'muestra imagenes' como nombre y valida estrictamente 8 dígitos contiguos de teléfono en Honduras + solo watsapp")
+    void testRejectsMuestraImagenesAsNameAndStrict8DigitPhone() {
+        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidFullName("muestra imagenes"));
+        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidFullName("ver fotos"));
+        assertTrue(com.smakbot.core.application.engine.HondurasOrderValidator.isValidFullName("Julio Camejo"));
+
+        // Teléfono: exactamente 8 dígitos contiguos de Honduras (prefijo 2,3,7,8,9)
+        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("9876543"), "7 dígitos debe rechazarse");
+        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("987654321"), "9 dígitos debe rechazarse");
+        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("12345678"), "prefijo 1 debe rechazarse");
+        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("casa 22 tel 987654"), "dígitos dispersos no deben concatenarse");
+        assertTrue(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("34534534 solo watsapp"));
+        assertTrue(com.smakbot.core.application.engine.HondurasOrderValidator.isWhatsappOnlyMention("34534534 solo watsapp"));
+
+        // En flujo real: 'quiero3' (pegado sin espacio) debe actualizar cantidad a 3
+        String sessionId = "smak:WHATSAPP:test-quiero3";
+        ChatSession session = new ChatSession(sessionId, "smak", Channel.WHATSAPP);
+        session.setSelectedSku(gamerChair.sku());
+        session.setCheckout(CheckoutDraft.start(gamerChair, 1, "SMAK-ORD-1011", false));
+        session.setStep(CheckoutStep.NAME);
+        sessionStore.put(sessionId, session);
+
+        BotReply rQty = salesEngine.process(
+                new IncomingMessage("smak", Channel.WHATSAPP, "test-quiero3", "quiero3", null, null)
+        );
+        assertEquals(3, sessionStore.get(sessionId).getCheckout().quantity);
+        assertEquals(CheckoutStep.NAME, rQty.step());
+    }
 }

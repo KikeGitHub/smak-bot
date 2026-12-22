@@ -18,6 +18,8 @@ public final class HondurasOrderValidator {
     private static final Pattern ALPHA_WORD = Pattern.compile(".*\\p{L}{2,}.*");
     private static final Pattern CONTAINS_DIGIT = Pattern.compile(".*\\d.*");
     private static final Pattern HN_PHONE_PREFIX = Pattern.compile("^[23789]\\d{7}$");
+    private static final Pattern HN_PHONE_CONTIGUOUS = Pattern.compile("(?<!\\d)(?:\\+?504[\\s-]?)?([23789]\\d{3}[\\s-]?\\d{4})(?!\\d)");
+    private static final Pattern LONG_DIGIT_RUN = Pattern.compile("\\d{9,}");
     private static final Pattern REPEATED_DIGITS = Pattern.compile("^(\\d)\\1+$");
     private static final Pattern RTN_14_DIGITS = Pattern.compile("^\\d{14}$");
 
@@ -37,11 +39,15 @@ public final class HondurasOrderValidator {
             "cancelar", "confirmar", "precio", "cuanto", "cuesta", "vale", "total", "con", "por", "para", "si", "que",
             "silla", "sillas", "mesa", "mesas", "escritorio", "mueble", "muebles", "hamaca", "columpio", "set",
             "unidad", "unidades", "pieza", "piezas", "foto", "fotos", "video", "videos", "catalogo",
+            "muestra", "muestrame", "mostrar", "ensename", "ver", "verlo", "verla", "verlos", "verlas",
+            "imagen", "imagenes", "imajen", "imajenes", "fotografia", "fotografias", "galeria",
+            "color", "colores", "medida", "medidas", "modelo", "modelos", "otro", "otra", "otros", "otras",
+            "disponible", "disponibles", "stock", "descuento", "rebaja", "menos", "mas", "envios", "isla", "islas", "guanaja",
             "direccion", "ubicacion", "calle", "avenida", "ave", "colonia", "barrio", "residencial", "casa",
             "bloque", "edificio", "agencia", "cargo", "expreso", "caex", "forza", "forsa", "dhl", "fedex",
             "servientrega", "paqueteria", "transportadora", "encomienda", "honduras", "ciudad", "municipio",
             "tegucigalpa", "ceiba", "choloma", "comayagua", "cortes", "roatan", "utila", "progreso", "sps",
-            "whatsapp", "whats", "llamadas", "llamada", "telefono", "celular", "numero", "linea", "saldo",
+            "whatsapp", "whats", "watsapp", "wasap", "whasapp", "llamadas", "llamada", "telefono", "celular", "numero", "linea", "saldo",
             "factura", "rtn", "efectivo", "transferencia", "tarjeta", "garantia", "armado", "mayoreo",
             "hola", "buenas", "buenos", "dias", "tardes", "noches", "gracias", "favor", "solo",
             "eres", "ia", "bot", "robot", "maquina", "humano", "persona", "real", "asesor"
@@ -192,8 +198,13 @@ public final class HondurasOrderValidator {
         if (raw == null || raw.isBlank()) return false;
         String norm = normalize(raw);
         return norm.contains("solo whatsapp")
+                || norm.contains("solo watsapp")
+                || norm.contains("solo wasap")
+                || norm.contains("solo whasapp")
                 || norm.contains("solo whats")
                 || norm.contains("solo por whatsapp")
+                || norm.contains("solo por watsapp")
+                || norm.contains("solo por wasap")
                 || norm.contains("solo por whats")
                 || norm.contains("solo llamadas de whatsapp")
                 || norm.contains("solo llamadas por whatsapp")
@@ -244,10 +255,19 @@ public final class HondurasOrderValidator {
 
     public static Optional<String> normalizeAndValidatePhone(String raw) {
         if (raw == null || raw.isBlank()) return Optional.empty();
-        String digits = raw.replaceAll("\\D", "");
-        if (digits.length() == 11 && digits.startsWith("504")) {
-            digits = digits.substring(3);
+        // Rechazar secuencias largas de dígitos (ej. 9, 10, 14 dígitos) salvo prefijo exacto 504 + 8 dígitos
+        Matcher longRun = LONG_DIGIT_RUN.matcher(raw);
+        while (longRun.find()) {
+            String run = longRun.group();
+            if (!(run.length() == 11 && run.startsWith("504"))) {
+                return Optional.empty();
+            }
         }
+        Matcher m = HN_PHONE_CONTIGUOUS.matcher(raw);
+        if (!m.find()) {
+            return Optional.empty();
+        }
+        String digits = m.group(1).replaceAll("\\D", "");
         if (!HN_PHONE_PREFIX.matcher(digits).matches()) {
             return Optional.empty();
         }
