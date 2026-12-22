@@ -242,4 +242,36 @@ class SalesFlowInterruptionAndPriceFirstTest {
         String sanitized = HondurasDeliveryPolicy.sanitizeCustomerReply("Hola\\nMundo");
         assertEquals("Hola\nMundo", sanitized);
     }
+
+    @Test
+    @DisplayName("Si en ADDRESS solo escribe calle y número ('Calle siempre viva 233'), pide ciudad/municipio y al recibirla combina ambas sin duplicar 'Dirección registrada'")
+    void testAddressRequiresCityAndCombinesTwoTurnsCleanly() {
+        String sessionId = "smak:WHATSAPP:test-addr-city";
+        ChatSession session = new ChatSession(sessionId, "smak", Channel.WHATSAPP);
+        session.setSelectedSku(gamerChair.sku());
+        CheckoutDraft draft = CheckoutDraft.start(gamerChair, 1, "SMAK-ORD-1010", true);
+        draft.name = "Carlos Mendoza";
+        session.setCheckout(draft);
+        session.setStep(CheckoutStep.ADDRESS);
+        sessionStore.put(sessionId, session);
+
+        // 1. Solo calle y número -> NO avanza a PHONE, guarda referencia y pide ciudad/municipio
+        BotReply r1 = salesEngine.process(
+                new IncomingMessage("smak", Channel.WHATSAPP, "test-addr-city", "Calle siempre viva 233", null, null)
+        );
+        assertEquals(CheckoutStep.ADDRESS, r1.step(), "Debe permanecer en ADDRESS pidiendo ciudad/municipio");
+        assertTrue(r1.text().toLowerCase().contains("ciudad") || r1.text().toLowerCase().contains("municipio"),
+                "Debe pedir ciudad o municipio: " + r1.text());
+
+        // 2. Cliente responde solo la ciudad -> combina ambas y avanza a PHONE sin duplicar 'Dirección registrada'
+        BotReply r2 = salesEngine.process(
+                new IncomingMessage("smak", Channel.WHATSAPP, "test-addr-city", "San Pedro Sula", null, null)
+        );
+        ChatSession updated = sessionStore.get(sessionId);
+        assertEquals(CheckoutStep.PHONE, r2.step());
+        assertEquals("Calle siempre viva 233, San Pedro Sula", updated.getCheckout().address);
+        int firstReg = r2.text().toLowerCase().indexOf("dirección registrada");
+        int secondReg = firstReg >= 0 ? r2.text().toLowerCase().indexOf("dirección registrada", firstReg + 1) : -1;
+        assertEquals(-1, secondReg, "No debe repetir 'Dirección registrada' dos veces: " + r2.text());
+    }
 }

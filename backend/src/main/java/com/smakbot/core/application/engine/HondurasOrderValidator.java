@@ -116,6 +116,48 @@ public final class HondurasOrderValidator {
                 || norm.contains("ocurre") || norm.contains("punto caex") || norm.contains("cargo expreso");
     }
 
+    private static final Set<String> HONDURAS_LOCATIONS = Set.of(
+            "tegucigalpa", "tgu", "comayaguela", "san pedro sula", "san pedro", "sps",
+            "la ceiba", "ceiba", "choloma", "el progreso", "progreso", "puerto cortes",
+            "villanueva", "la lima", "cofradia", "omoa", "tela", "santa rosa de copan",
+            "santa rosa", "copan", "comayagua", "siguatepeque", "choluteca", "danli",
+            "juticalpa", "catacamas", "olanchito", "tocoa", "saba", "trujillo",
+            "santa barbara", "gracias", "intibuca", "la esperanza", "la paz", "marcala",
+            "nacaome", "san lorenzo", "el paraiso", "yuscaran", "ocotepeque", "yoro",
+            "atlantida", "cortes", "francisco morazan", "olancho", "valle", "lempira",
+            "colon", "gracias a dios", "islas de la bahia", "roatan", "utila", "guanaja",
+            "talanga", "valle de angeles", "santa lucia", "zambrano", "tamara", "amarateca",
+            "guaimaca", "lepaterique", "potrerillos", "pimienta", "san manuel",
+            "santa cruz de yojoa", "yojoa", "pena blanca", "sonaguera", "bonito oriental",
+            "morazan", "trinidad", "quimistan", "macuelizo", "la entrada", "nueva arcadia",
+            "cucuyagua", "corquin", "san marcos", "jesus de otoro", "taulabe", "el negrito",
+            "santa rita", "las vegas", "amapala", "pespire", "el triunfo", "marcovia",
+            "san marcos de colon", "el porvenir", "arizona", "esparta", "jutiapa",
+            "puerto lempira", "honduras", "ciudad", "municipio", "departamento", "depto"
+    );
+
+    public static boolean hasHondurasLocation(String raw) {
+        if (raw == null || raw.isBlank()) return false;
+        String padded = " " + normalize(raw) + " ";
+        for (String loc : HONDURAS_LOCATIONS) {
+            if (padded.contains(" " + loc + " ")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean isPartialStreetReference(String raw) {
+        if (raw == null || raw.isBlank()) return false;
+        String trimmed = raw.trim();
+        if (trimmed.contains("?") || trimmed.contains("¿")) return false;
+        String norm = normalize(trimmed);
+        if (VAGUE_ADDRESSES.contains(norm) || containsQuestionKeyword(norm)) return false;
+        if (hasHondurasLocation(trimmed)) return false;
+        String[] words = trimmed.split("\\s+");
+        return trimmed.length() >= 6 && words.length >= 2;
+    }
+
     public static boolean isValidHondurasAddress(String raw, GeoLocation loc) {
         if (loc != null && loc.lat() != null && loc.lng() != null) {
             return true;
@@ -135,12 +177,11 @@ public final class HondurasOrderValidator {
 
         String[] words = trimmed.split("\\s+");
         if (isAgencyAddress(trimmed)) {
-            return trimmed.length() >= 12 && words.length >= 2;
+            return trimmed.length() >= 12 && words.length >= 2 && (hasHondurasLocation(trimmed) || words.length >= 4);
         }
 
-        // Dirección domiciliaria Honduras: acepta descripciones informales por referencias
-        // ("la casa verde del barrio X dos calles abajo de la iglesia") con al menos 10 chars y 2+ palabras
-        return trimmed.length() >= 10 && words.length >= 2;
+        // Dirección domiciliaria Honduras: requiere referencia (10+ chars, 2+ palabras) Y ciudad/municipio/departamento
+        return trimmed.length() >= 10 && words.length >= 2 && hasHondurasLocation(trimmed);
     }
 
     /**

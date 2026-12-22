@@ -529,8 +529,9 @@ public class SalesEngineService implements ProcessMessageUseCase {
                             String replyLower = replyText.toLowerCase(Locale.ROOT);
                             if (replyText.isBlank() || replyLower.contains("enlace") || replyLower.contains("dirección completa")
                                     || replyLower.contains("detalles de tu dirección") || !replyLower.contains("teléfono")) {
-                                replyText = "Excelente, dirección registrada: " + draft.address + ".\n\n"
-                                        + buildPromptForStep(tenantId, CheckoutStep.PHONE, draft);
+                                String phonePrompt = buildPromptForStep(tenantId, CheckoutStep.PHONE, draft)
+                                        .replaceFirst("(?iu)^direcci[oó]n\\s+registrada\\.?\\s*", "");
+                                replyText = "Excelente, dirección registrada: " + draft.address + ".\n\n" + phonePrompt;
                             }
                         }
 
@@ -1335,14 +1336,33 @@ public class SalesEngineService implements ProcessMessageUseCase {
                         String candidateAddr = (update != null && update.deliveryAddress() != null && HondurasOrderValidator.isValidHondurasAddress(update.deliveryAddress(), location))
                                 ? update.deliveryAddress()
                                 : rawText;
-                        if (HondurasOrderValidator.isValidHondurasAddress(candidateAddr, location)) {
-                            String cleanAddr = candidateAddr.trim();
-                            if (draft.addressHint != null && !draft.addressHint.isBlank()
-                                    && !normalizeCommand(cleanAddr).contains(normalizeCommand(draft.addressHint))) {
-                                cleanAddr = cleanAddr + ", " + draft.addressHint;
+                        String trimmedCandidate = candidateAddr != null ? candidateAddr.trim() : "";
+                        String combinedWithHint = trimmedCandidate;
+                        if (draft.addressHint != null && !draft.addressHint.isBlank()
+                                && !trimmedCandidate.isBlank()
+                                && !normalizeCommand(trimmedCandidate).contains(normalizeCommand(draft.addressHint))) {
+                            if (HondurasOrderValidator.hasHondurasLocation(trimmedCandidate)
+                                    && !HondurasOrderValidator.hasHondurasLocation(draft.addressHint)) {
+                                // Turno 1 fue calle/referencia (en addressHint) y Turno 2 es la ciudad/municipio
+                                combinedWithHint = draft.addressHint.trim() + ", " + trimmedCandidate;
+                            } else {
+                                // Turno previo fue ciudad (en addressHint) y ahora envía la calle/referencia
+                                combinedWithHint = trimmedCandidate + ", " + draft.addressHint.trim();
                             }
-                            draft.address = cleanAddr;
-                            draft.agencyPickup = HondurasOrderValidator.isAgencyAddress(cleanAddr);
+                        }
+
+                        if (HondurasOrderValidator.isValidHondurasAddress(combinedWithHint, location)) {
+                            draft.address = combinedWithHint;
+                            draft.addressHint = null;
+                            draft.agencyPickup = HondurasOrderValidator.isAgencyAddress(combinedWithHint);
+                        } else if (HondurasOrderValidator.isPartialStreetReference(trimmedCandidate)) {
+                            draft.addressHint = trimmedCandidate;
+                            validationError = "Anotamos tu referencia (" + trimmedCandidate
+                                    + "). ¿En qué ciudad o municipio de Honduras es la entrega?";
+                        } else if (HondurasOrderValidator.hasHondurasLocation(trimmedCandidate)) {
+                            draft.addressHint = trimmedCandidate;
+                            validationError = "Anotamos la ciudad (" + trimmedCandidate
+                                    + "). Por favor indícanos tu colonia, barrio o referencias de entrega (o el nombre de la Agencia Cargo Expreso):";
                         } else {
                             validationError = buildPromptForStep(tenant.id(), CheckoutStep.ADDRESS, draft);
                         }

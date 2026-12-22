@@ -1472,10 +1472,16 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
     }
 
     private boolean isInformationalOrFaqQuestion(String norm, List<RuleContext> rules, ChatSession session, IncomingMessage incomingMessage) {
-        if (session != null && session.getStep() == CheckoutStep.ADDRESS
-                && HondurasOrderValidator.isValidHondurasAddress(incomingMessage != null ? incomingMessage.text() : null,
-                incomingMessage != null ? incomingMessage.location() : null)) {
-            return false;
+        if (session != null && session.getStep() == CheckoutStep.ADDRESS) {
+            String addrText = incomingMessage != null ? incomingMessage.text() : null;
+            com.smakbot.core.domain.model.GeoLocation addrLoc = incomingMessage != null ? incomingMessage.location() : null;
+            String hint = session.getCheckout() != null ? session.getCheckout().addressHint : null;
+            if (HondurasOrderValidator.isValidHondurasAddress(addrText, addrLoc)
+                    || (hint != null && !hint.isBlank() && addrText != null
+                        && HondurasOrderValidator.isValidHondurasAddress(addrText.trim() + ", " + hint.trim(), addrLoc))
+                    || HondurasOrderValidator.isPartialStreetReference(addrText)) {
+                return false;
+            }
         }
         if (session != null && session.getStep() == CheckoutStep.PHONE
                 && HondurasOrderValidator.isValidHondurasPhone(incomingMessage != null ? incomingMessage.text() : null)) {
