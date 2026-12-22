@@ -683,7 +683,9 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                     .append(" | Nombre=").append(p.name())
                     .append(" | Precio=").append(Money.lempiras(p.salePrice()))
                     .append(" | Stock=").append(p.stock())
-                    .append(" | Disponible=").append(p.inStock() ? "SI" : "NO");
+                    .append(" | Disponible=").append(p.inStock() ? "SI" : "NO")
+                    .append(" | Medidas=").append(HondurasDeliveryPolicy.formatDimensionsForHonduras(p.dimensions()))
+                    .append(" | Resistencia=").append(HondurasDeliveryPolicy.formatWeightForHonduras(p.weightLimit()));
             if (p.colors() != null && !p.colors().isBlank()) {
                 sb.append(" | Colores=").append(p.colors());
             }

@@ -868,6 +868,20 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     }
                 }
             }
+        } else if (!clientAskedForRealVideo && !clientAskedForRealPhotos && isMultiProductPhotosQuery(normText)) {
+            List<Product> multiMatches = findInStockProductsForMultiPhotoQuery(normText, catalog, selectedProduct);
+            List<String> multiImgs = new ArrayList<>();
+            for (Product mp : multiMatches) {
+                if (mp.images() != null && !mp.images().isEmpty()) {
+                    multiImgs.add(mp.images().get(0));
+                }
+                if (multiImgs.size() >= 5) break;
+            }
+            if (!multiImgs.isEmpty()) {
+                imagesToSend = multiImgs;
+            } else if (hasCatalogImages) {
+                imagesToSend = selectedProduct.firstImages(1);
+            }
         } else if (!clientAskedForRealVideo && selectedProduct != null) {
             // 12c. Fotos de catálogo normales (comportamiento ADR-007)
             if (clientAskedForPhotos || botMentionsSendingPhoto) {
@@ -964,6 +978,46 @@ public class SalesEngineService implements ProcessMessageUseCase {
         if (humanHandoffNotifier != null) {
             humanHandoffNotifier.clearHandoffNotification(tenantId, sessionId);
         }
+    }
+
+    private boolean isMultiProductPhotosQuery(String normText) {
+        if (normText == null || normText.isBlank()) return false;
+        boolean mentionsPhoto = containsAny(normText, "foto", "fotos", "imagen", "imagenes", "verlas", "verlos", "muestrame", "ensename");
+        if (!mentionsPhoto) return false;
+        return containsAny(normText,
+                "todas las sillas", "todos los modelos", "todas las opciones", "todas las que tengas",
+                "las sillas que tengas", "otras sillas", "otros modelos", "demas sillas",
+                "todas las mesas", "todos los grifos", "todos los bancos", "todas las opciones",
+                "fotos de las sillas", "fotos de otras", "fotos de otros", "fotos de todas", "fotos de todos");
+    }
+
+    private List<Product> findInStockProductsForMultiPhotoQuery(String normText, List<Product> catalog, Product selectedProduct) {
+        if (catalog == null || catalog.isEmpty()) return List.of();
+        String targetFamily = null;
+        if (containsAny(normText, "silla", "sillas")) targetFamily = "silla";
+        else if (containsAny(normText, "mesa", "mesas")) targetFamily = "mesa";
+        else if (containsAny(normText, "grifo", "grifos")) targetFamily = "grifo";
+        else if (containsAny(normText, "banco", "bancos")) targetFamily = "banco";
+        else if (containsAny(normText, "escritorio", "escritorios")) targetFamily = "escritorio";
+        else if (containsAny(normText, "estanteria", "estanterias", "estante")) targetFamily = "estanteria";
+
+        List<Product> result = new ArrayList<>();
+        for (Product p : catalog) {
+            if (!p.active() || !p.inStock() || p.images() == null || p.images().isEmpty()) continue;
+            String hay = normalizeCommand(p.name() + " " + p.category() + " " + String.join(" ", p.keywords()));
+            if (targetFamily != null) {
+                if ("silla".equals(targetFamily) && hay.contains("ruedas") && !normText.contains("rueda")) {
+                    continue;
+                }
+                if (hay.contains(targetFamily)) {
+                    result.add(p);
+                }
+            } else if (selectedProduct != null && selectedProduct.category() != null
+                    && selectedProduct.category().equalsIgnoreCase(p.category())) {
+                result.add(p);
+            }
+        }
+        return result;
     }
 
     private Optional<Product> resolveExplicitVisionSku(String rawText, List<Product> catalog) {

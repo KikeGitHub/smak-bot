@@ -696,7 +696,7 @@ class SalesEngineCongruenceRegressionTest {
         BotReply r10a = engineWithAi.process(new IncomingMessage("smak", Channel.WHATSAPP, cid9, "¿En cuántos días llega?", null));
         assertEquals(CheckoutStep.CONFIRM, r10a.step());
         assertNull(r10a.confirmedOrder(), "Una pregunta en CONFIRM nunca debe crear la orden");
-        assertTrue(r10a.text().contains("1 a 2 días hábiles"), "Debe conservar la respuesta a la pregunta: " + r10a.text());
+        assertTrue(r10a.text().contains("1 a 3 días hábiles"), "Debe conservar la respuesta unificada a la pregunta: " + r10a.text());
         assertTrue(r10a.text().toLowerCase().contains("confirmar"), "Debe recordar confirmar: " + r10a.text());
 
         // Escenario 10b: Escribe "Confirmar" antes del resumen (en NAME) -> NO crea ninguna orden

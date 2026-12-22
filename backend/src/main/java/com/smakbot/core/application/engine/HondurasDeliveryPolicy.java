@@ -80,9 +80,7 @@ public final class HondurasDeliveryPolicy {
     }
 
     public static String estimateDeliveryWindow(String addressOrCityText) {
-        return isFastDeliveryCity(addressOrCityText)
-                ? "entre 1 y 2 días hábiles, lo más seguro"
-                : "entre 2 y 3 días hábiles, lo más seguro";
+        return "entre 1 y 3 días hábiles";
     }
 
     public static boolean mentionsSaturday(String normText) {
@@ -293,6 +291,10 @@ public final class HondurasDeliveryPolicy {
         text = text.replaceAll("(?i)\\bcancelas\\s+al\\s+recibir\\b", "pagas al recibir");
         text = text.replaceAll("(?i)\\bse\\s+cancela\\s+al\\s+recibir(?:lo)?\\b", "se paga al recibir");
 
+        // 4f. Unificar cualquier rango de entrega viejo o alucinado (1 a 2, 2 a 3, 1 a 4 días) a "1 a 3 días hábiles"
+        text = text.replaceAll("(?iu)\\bentre\\s+(?:1\\s+y\\s+2|2\\s+y\\s+3|1\\s+y\\s+4)\\s+d[ií]as\\s+h[aá]biles(?:,\\s*lo\\s+m[aá]s\\s+seguro)?", "entre 1 y 3 días hábiles");
+        text = text.replaceAll("(?iu)\\b(?:1\\s*(?:a|-)\\s*2|2\\s*(?:a|-)\\s*3|1\\s*(?:a|-)\\s*4)\\s+d[ií]as(?:\\s+h[aá]biles)?", "1 a 3 días hábiles");
+
         // 5. Normalizar espacios huérfanos por la limpieza sin destruir saltos de línea
         text = text.replaceAll("[ \\t]{2,}", " ");
         text = text.replaceAll(" +([.,!?:;])", "$1");
@@ -307,5 +309,75 @@ public final class HondurasDeliveryPolicy {
         }
         String n = Normalizer.normalize(input, Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
         return n.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", " ").replaceAll("\\s+", " ").trim();
+    }
+
+    /**
+     * Convierte medidas expresadas en centímetros (ej. "180 x 120 x 30 cm" o "130 × 52") a pulgadas para Honduras.
+     */
+    public static String formatDimensionsForHonduras(String rawDimensions) {
+        if (rawDimensions == null || rawDimensions.isBlank()) {
+            return "Estándar";
+        }
+        String lower = rawDimensions.toLowerCase(Locale.ROOT);
+        if (lower.contains("pulgada") || lower.contains("\"") || lower.contains(" in")) {
+            return rawDimensions;
+        }
+        Matcher m = Pattern.compile("(\\d+(?:[.,]\\d+)?)").matcher(rawDimensions);
+        StringBuffer sb = new StringBuffer();
+        boolean convertedAny = false;
+        while (m.find()) {
+            try {
+                double val = Double.parseDouble(m.group(1).replace(',', '.'));
+                // Convertir valores típicos en cm (> 5) a pulgadas (cm / 2.54)
+                if (val >= 5.0 && val <= 600.0) {
+                    double inches = Math.round((val / 2.54) * 10.0) / 10.0;
+                    String fmt = (inches == Math.floor(inches))
+                            ? String.valueOf((long) inches)
+                            : String.format(Locale.US, "%.1f", inches);
+                    m.appendReplacement(sb, fmt);
+                    convertedAny = true;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (!convertedAny) {
+            return rawDimensions;
+        }
+        m.appendTail(sb);
+        String converted = sb.toString()
+                .replaceAll("(?i)\\b(?:cm|cent[ií]metros?)\\b", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+        return converted + " pulgadas";
+    }
+
+    /**
+     * Convierte pesos/capacidades en kilogramos (ej. "130 kg", "80 kilogramos") a libras para Honduras.
+     */
+    public static String formatWeightForHonduras(String rawWeight) {
+        if (rawWeight == null || rawWeight.isBlank()) {
+            return "N/A";
+        }
+        String lower = rawWeight.toLowerCase(Locale.ROOT);
+        if (lower.contains("libra") || lower.contains("lb")) {
+            return rawWeight;
+        }
+        Matcher m = Pattern.compile("(?i)(\\d+(?:[.,]\\d+)?)\\s*(?:kg|kgs|kilos?|kilogramos?)\\b").matcher(rawWeight);
+        StringBuffer sb = new StringBuffer();
+        boolean convertedAny = false;
+        while (m.find()) {
+            try {
+                double kg = Double.parseDouble(m.group(1).replace(',', '.'));
+                long lbs = Math.round(kg * 2.20462);
+                m.appendReplacement(sb, lbs + " libras");
+                convertedAny = true;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (!convertedAny) {
+            return rawWeight;
+        }
+        m.appendTail(sb);
+        return sb.toString().replaceAll("\\s+", " ").trim();
     }
 }

@@ -339,4 +339,29 @@ class SalesFlowInterruptionAndPriceFirstTest {
         String comparison = "La Silla Gamer Smak cuesta L.1,899 y la Estantería cuesta L.2,099.";
         assertEquals(comparison, salesEngine.guardReplyPricesAgainstDb(comparison, estanteria, catalog, null));
     }
+
+    @Test
+    @DisplayName("Entrega unificada 1 a 3 días hábiles, medidas en pulgadas, pesos en libras y rechazo de 'en pulgadas' como nombre")
+    void testDelivery1To3DaysHondurasUnitsAndNameGuard() {
+        // 1. Entrega unificada 1 a 3 días hábiles sin importar ciudad
+        assertEquals("entre 1 y 3 días hábiles",
+                com.smakbot.core.application.engine.HondurasDeliveryPolicy.estimateDeliveryWindow("San Pedro Sula"));
+        assertEquals("entre 1 y 3 días hábiles",
+                com.smakbot.core.application.engine.HondurasDeliveryPolicy.estimateDeliveryWindow("Puerto Cortés"));
+        String sanitized = com.smakbot.core.application.engine.HondurasDeliveryPolicy
+                .sanitizeCustomerReply("El envío tarda de 1 a 4 días hábiles.");
+        assertTrue(sanitized.contains("1 a 3 días hábiles"), "Debe normalizar 1 a 4 días -> 1 a 3 días hábiles: " + sanitized);
+
+        // 2. Medidas en pulgadas y pesos en libras
+        String dims = com.smakbot.core.application.engine.HondurasDeliveryPolicy.formatDimensionsForHonduras("180 x 120 x 30 cm");
+        assertTrue(dims.contains("pulgadas") && !dims.contains("cm"), "Debe convertir cm a pulgadas: " + dims);
+        String weight = com.smakbot.core.application.engine.HondurasDeliveryPolicy.formatWeightForHonduras("80 kilogramos");
+        assertTrue(weight.contains("176 libras"), "Debe convertir 80 kg a 176 libras: " + weight);
+
+        // 3. 'en pulgadas' NUNCA debe aceptarse como nombre
+        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidFullName("en pulgadas"));
+        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidFullName("en libras"));
+        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidFullName("de madera"));
+        assertTrue(com.smakbot.core.application.engine.HondurasOrderValidator.isValidFullName("Carlos Mendoza"));
+    }
 }

@@ -288,7 +288,7 @@ class SalesEngineServiceTest {
         assertEquals("Carlos Mendoza", r7.confirmedOrder().customerName());
         assertEquals(2, r7.confirmedOrder().quantity());
         assertEquals(new BigDecimal("5900.00"), r7.confirmedOrder().total());
-        assertTrue(r7.text().contains("entre 1 y 2 días hábiles, lo más seguro"), "Tegucigalpa usa ventana 1-2 días lo más seguro");
+        assertTrue(r7.text().contains("entre 1 y 3 días hábiles"), "Tegucigalpa usa ventana unificada 1 a 3 días hábiles");
         assertFalse(r7.text().contains("*"), "Sin negritas ni asteriscos");
 
         verify(orderRepo, times(1)).save(any(Order.class));
@@ -732,21 +732,20 @@ class SalesEngineServiceTest {
     }
 
     @Test
-    @DisplayName("Logística HN: 2-3 días por defecto, 1-2 en las 6 ciudades, fechas aproximadas y protocolo de sábados")
+    @DisplayName("Logística HN: ventana unificada 1 a 3 días hábiles para todo Honduras, fechas aproximadas y protocolo de sábados")
     void testDeliveryWindowsByCitySpecificDateAndSaturday() {
         String cidGeneral = "client-city-comayagua";
         BotReply rComayagua = salesEngine.process(new IncomingMessage(
                 "tenant-hn-muebles", Channel.WEB, cidGeneral, "¿Cuánto tarda el envío a Comayagua?", null
         ));
-        assertTrue(rComayagua.text().contains("entre 2 y 3 días hábiles, lo más seguro"), rComayagua.text());
-        assertFalse(rComayagua.text().contains("1 y 2 días"), rComayagua.text());
+        assertTrue(rComayagua.text().contains("entre 1 y 3 días hábiles"), rComayagua.text());
 
         for (String city : List.of("El Progreso Yoro", "San Pedro Sula", "Santa Rosa de Copán", "Tegucigalpa", "La Ceiba", "Choloma")) {
             BotReply rCity = salesEngine.process(new IncomingMessage(
                     "tenant-hn-muebles", Channel.WEB, "client-fast-" + city, "¿Cuánto tarda el envío a " + city + "?", null
             ));
-            assertTrue(rCity.text().contains("entre 1 y 2 días hábiles, lo más seguro"),
-                    "Ciudad rápida " + city + " falló: " + rCity.text());
+            assertTrue(rCity.text().contains("entre 1 y 3 días hábiles"),
+                    "Ciudad " + city + " debe usar 1 a 3 días hábiles: " + rCity.text());
         }
 
         BotReply rDate = salesEngine.process(new IncomingMessage(

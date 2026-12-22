@@ -33,7 +33,7 @@ import java.util.Optional;
 @Component
 public class SalesAssistantTools {
 
-    private static final int MAX_CATALOG_RESULTS = 6;
+    private static final int MAX_CATALOG_RESULTS = 8;
     private static final int MAX_POLICY_RULES = 4;
     private static final int MAX_TRACKED_ORDERS = 5;
 
@@ -75,17 +75,38 @@ public class SalesAssistantTools {
         String cleanQuery = sanitizeParam(query);
         String cleanCategory = sanitizeParam(category);
 
-        List<ProductEntity> matches = productRepository.searchActiveForAssistant(
+        List<ProductEntity> matches = new ArrayList<>(productRepository.searchActiveForAssistant(
                 safeTenant,
                 cleanQuery,
                 cleanCategory,
                 PageRequest.of(0, MAX_CATALOG_RESULTS)
-        );
+        ));
 
-        // Respaldo tolerante a tildes, plurales o palabras clave en JSONB cuando el LIKE directo no halla coincidencias
-        if (matches.isEmpty() && (!cleanQuery.isEmpty() || !cleanCategory.isEmpty())) {
+        // Si la consulta SQL directa devolvió menos de 3 productos CON STOCK (ej. "sillas de oficina" solo halló 1 agotada),
+        // complementar siempre con ranking por tokens + sinónimos priorizando productos con stock > 0
+        long inStockCount = matches.stream().filter(p -> p.getStock() > 0).count();
+        if (inStockCount < 3 && (!cleanQuery.isEmpty() || !cleanCategory.isEmpty())) {
             List<ProductEntity> activeTenantProducts = productRepository.findByTenantIdAndActiveTrue(safeTenant);
-            matches = rankByNormalizedTokens(activeTenantProducts, cleanQuery, cleanCategory);
+            List<ProductEntity> tokenRanked = rankByNormalizedTokens(activeTenantProducts, cleanQuery, cleanCategory);
+            Map<String, ProductEntity> merged = new LinkedHashMap<>();
+            // Priorizar primero los que tienen stock > 0
+            for (ProductEntity p : tokenRanked) {
+                if (p.getStock() > 0) merged.putIfAbsent(p.getSku(), p);
+            }
+            for (ProductEntity p : matches) {
+                if (p.getStock() > 0) merged.putIfAbsent(p.getSku(), p);
+            }
+            for (ProductEntity p : matches) {
+                merged.putIfAbsent(p.getSku(), p);
+            }
+            for (ProductEntity p : tokenRanked) {
+                merged.putIfAbsent(p.getSku(), p);
+            }
+            matches = merged.values().stream().limit(MAX_CATALOG_RESULTS).toList();
+        } else {
+            // Ordenar para mostrar siempre primero los productos con stock disponible
+            matches.sort(Comparator.comparingInt((ProductEntity p) -> p.getStock() > 0 ? 0 : 1)
+                    .thenComparingInt(p -> -p.getStock()));
         }
 
         List<Product> domainMatches = matches.stream().map(this::toDomainProduct).toList();
@@ -141,8 +162,8 @@ public class SalesAssistantTools {
         result.put("price", Money.lempiras(product.salePrice()));
         result.put("stock", product.stock());
         result.put("inStock", product.inStock());
-        result.put("dimensions", product.dimensions() != null ? product.dimensions() : "Estándar");
-        result.put("weightLimit", product.weightLimit() != null ? product.weightLimit() : "N/A");
+        result.put("dimensions", HondurasDeliveryPolicy.formatDimensionsForHonduras(product.dimensions()));
+        result.put("weightLimit", HondurasDeliveryPolicy.formatWeightForHonduras(product.weightLimit()));
         result.put("colors", product.colors() != null ? product.colors() : "Único");
         result.put("category", product.category() != null ? product.category() : "General");
         result.put("wholesaleRule", isSet
@@ -278,11 +299,15 @@ public class SalesAssistantTools {
         item.put("price", Money.lempiras(product.salePrice()));
         item.put("stock", product.stock());
         item.put("inStock", product.inStock());
-        item.put("dimensions", product.dimensions() != null ? product.dimensions() : "Estándar");
+        item.put("dimensions", HondurasDeliveryPolicy.formatDimensionsForHonduras(product.dimensions()));
         item.put("colors", product.colors() != null ? product.colors() : "Único");
-        item.put("weightLimit", product.weightLimit() != null ? product.weightLimit() : "N/A");
+        item.put("weightLimit", HondurasDeliveryPolicy.formatWeightForHonduras(product.weightLimit()));
         item.put("category", product.category() != null ? product.category() : "General");
-        item.put("wholesaleRule", isSet ? "SET: mayoreo desde 2 uds" : "Individual: fijo 1-4 uds, mayoreo >=5");
+        if (product.description() != null && !product.description().isBlank()) {
+            String d = product.description().replaceAll("\\s+", " ").trim();
+            item.put("description", d.length() > 400 ? d.substring(0, 400) + "..." : d);
+        }
+        item.put("wholesaleRule", isSet ? "SET: mayoreo desde 2 uds" : "Individual: mayoreo >=5");
         item.put("hasCatalogPhotos", !product.images().isEmpty());
         item.put("hasRealPhotos", product.hasRealImages());
         item.put("hasRealVideo", product.hasRealVideo());
@@ -316,7 +341,15 @@ public class SalesAssistantTools {
             String category) {
         String normQuery = normalize(query);
         String normCategory = normalize(category);
-        List<String> tokens = extractSearchTokens(normQuery);
+        List<String> baseTokens = extractSearchTokens(normQuery);
+        List<String> tokens = new ArrayList<>(baseTokens);
+        // Expansión de sinónimos de oficina / sillas para que "sillas de oficina" encuentre todas las sillas ejecutivas/ergonómicas/gamer
+        boolean mentionsOffice = baseTokens.stream().anyMatch(t -> t.equals("oficina") || t.equals("office") || t.equals("ejecutiva") || t.equals("trabajo"));
+        if (mentionsOffice) {
+            for (String syn : List.of("ejecutiva", "ergonomica", "gamer", "wynn", "miles", "silla")) {
+                if (!tokens.contains(syn)) tokens.add(syn);
+            }
+        }
 
         List<ScoredProduct> scored = new ArrayList<>();
         for (ProductEntity entity : candidates) {
@@ -329,7 +362,12 @@ public class SalesAssistantTools {
                     ? ""
                     : normalize(String.join(" ", entity.getKeywords()));
 
-            if (!normCategory.isEmpty() && !hayCat.contains(normCategory) && !hayName.contains(normCategory)) {
+            if (!normCategory.isEmpty() && !hayCat.contains(normCategory) && !hayName.contains(normCategory)
+                    && !hayKeywords.contains(normCategory)) {
+                continue;
+            }
+            // Excluir silla de ruedas cuando buscan sillas de oficina/hogar
+            if (hayName.contains("ruedas") && !normQuery.contains("rueda")) {
                 continue;
             }
 
@@ -355,7 +393,9 @@ public class SalesAssistantTools {
             }
         }
 
-        scored.sort(Comparator.comparingInt(ScoredProduct::score).reversed()
+        // Priorizar siempre productos CON STOCK > 0 por encima de agotados
+        scored.sort(Comparator.comparingInt((ScoredProduct sp) -> sp.entity().getStock() > 0 ? 0 : 1)
+                .thenComparing(Comparator.comparingInt(ScoredProduct::score).reversed())
                 .thenComparingInt(sp -> -sp.entity().getStock()));
 
         return scored.stream()

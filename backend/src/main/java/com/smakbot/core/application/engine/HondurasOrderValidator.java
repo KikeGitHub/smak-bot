@@ -40,6 +40,9 @@ public final class HondurasOrderValidator {
             "unidad", "unidades", "pieza", "piezas", "foto", "fotos", "video", "videos", "catalogo",
             "muestra", "muestrame", "mostrar", "ensename", "ver", "verlo", "verla", "verlos", "verlas",
             "imagen", "imagenes", "imajen", "imajenes", "fotografia", "fotografias", "galeria",
+            "pulgada", "pulgadas", "centimetro", "centimetros", "cm", "metro", "metros",
+            "libra", "libras", "kilo", "kilos", "kilogramo", "kilogramos", "kg",
+            "cuerina", "cuero", "material", "materiales", "manual",
             "color", "colores", "medida", "medidas", "modelo", "modelos", "otro", "otra", "otros", "otras",
             "disponible", "disponibles", "stock", "descuento", "rebaja", "menos", "mas", "envios", "isla", "islas", "guanaja",
             "direccion", "ubicacion", "calle", "avenida", "ave", "colonia", "barrio", "residencial", "casa",
@@ -99,6 +102,12 @@ public final class HondurasOrderValidator {
 
         String[] parts = clean.split("\\s+");
         if (parts.length < 2 || parts.length > 6) return false;
+
+        // Rechazar frases que inician con preposición o artículo suelto (ej. "en pulgadas", "de madera", "sin respaldo")
+        String firstToken = normalize(parts[0]);
+        if (Set.of("en", "de", "del", "la", "el", "los", "las", "un", "una", "sin", "al", "como", "mas", "muy", "solo", "todo", "todos", "todas").contains(firstToken)) {
+            return false;
+        }
 
         int validParts = 0;
         for (String p : parts) {
