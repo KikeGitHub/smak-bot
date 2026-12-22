@@ -173,10 +173,23 @@ public class SalesEngineService implements ProcessMessageUseCase {
             return cancellationStart.get();
         }
 
-        // 4. Cancelación simple cuando no hay checkout activo ni orden por cancelar
-        if (!session.inCheckout() && ("cancelar".equals(normText) || "cancelar pedido".equals(normText) || "cancelar orden".equals(normText))) {
-            session.reset();
-            String cancelReply = "Entendido, he reiniciado tu conversación. Si deseas consultar algún producto, ver el catálogo o hacer un pedido, escríbeme con confianza.";
+        // 4. Cancelación simple / desistimiento explícito del checkout en curso ("ya no quiero", "dejalo asi", "mejor no")
+        boolean wantsAlternativeModel = containsAny(normText,
+                "otro", "otra", "otros", "otras", "modelo", "modelos", "catalogo",
+                "ver ", "mostrar", "muestrame", "cambia", "cambiar");
+        boolean explicitAbandon = session.inCheckout() && prevStep != CheckoutStep.CONFIRM
+                && !wantsAlternativeModel
+                && containsAny(normText, "ya no quiero", "ya no lo quiero", "ya no deseo",
+                "ya no voy a comprar", "dejalo asi", "olvidalo", "mejor no", "no gracias ya no");
+        if (explicitAbandon || (!session.inCheckout() && ("cancelar".equals(normText) || "cancelar pedido".equals(normText) || "cancelar orden".equals(normText)))) {
+            session.setCheckout(null);
+            session.setStep(CheckoutStep.IDLE);
+            if (!explicitAbandon) {
+                session.reset();
+            }
+            String cancelReply = explicitAbandon
+                    ? "Entendido, cancelamos el pedido en curso sin problema. Si deseas ver otro modelo o retomar más adelante, escríbeme con confianza."
+                    : "Entendido, he reiniciado tu conversación. Si deseas consultar algún producto, ver el catálogo o hacer un pedido, escríbeme con confianza.";
             session.addTurn("user", rawText);
             session.addTurn("assistant", cancelReply);
             sessionRepo.save(session);
@@ -336,8 +349,10 @@ public class SalesEngineService implements ProcessMessageUseCase {
         }
 
         // 9. Sincronizar borrador y aplicar VALIDACIÓN SECUENCIAL ESTRICTA HONDURAS
+        boolean effectiveCancelCheckout = decision.cancelCheckout()
+                || decision.messageIntent() == MessageIntent.CANCEL_CHECKOUT;
         CheckoutStep nextStep = decision.nextStep() != null ? decision.nextStep() : CheckoutStep.IDLE;
-        if (decision.cancelCheckout() && !preserveProductForMedia) {
+        if (effectiveCancelCheckout && !preserveProductForMedia) {
             session.setCheckout(null);
             if (nextStep.isCheckout()) {
                 nextStep = CheckoutStep.IDLE;
@@ -353,10 +368,12 @@ public class SalesEngineService implements ProcessMessageUseCase {
             int handoverLimit = HondurasDeliveryPolicy.humanHandoverThreshold(selectedProduct, catalog);
 
             if (!isExplicitHuman && selectedProduct != null && candidateQty < handoverLimit) {
-                // No trasladar: precio fijo hasta 4 piezas para individuales (o 1 para SET)
+                // No trasladar: precio fijo primero y luego política (1 a 4 piezas individuales o 1 SET)
                 nextStep = prevStep.isCheckout() ? prevStep : CheckoutStep.NAME;
                 session.setStep(nextStep);
-                replyText = "Los precios publicados en nuestro catálogo son fijos y finales para pedidos de hasta 4 piezas; no realizamos rebajas ni descuentos adicionales. Todos cuentan con envío gratis en Honduras vía Cargo Expreso y pago contra entrega.\n\n"
+                String priceLead = "El precio de " + selectedProduct.name() + " es "
+                        + Money.lempiras(selectedProduct.salePrice()) + ". ";
+                replyText = priceLead + "Los precios publicados en nuestro catálogo son fijos y finales para pedidos de hasta 4 piezas; no realizamos rebajas ni descuentos adicionales. Todos cuentan con envío gratis en Honduras vía Cargo Expreso y pago contra entrega.\n\n"
                         + "¿Deseas ordenar? Por favor compárteme tu nombre completo (nombre y apellido) para apartar tu pedido:";
             } else {
                 session.handoverToHuman();
@@ -383,7 +400,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
             nextStep = CheckoutStep.IDLE;
         }
         boolean customerRequestedInvoiceNow = HondurasOrderValidator.explicitInvoiceRequested(rawText);
-        if (!decision.cancelCheckout() && (!decision.confirmOrderNow() || customerRequestedInvoiceNow)) {
+        if (!effectiveCancelCheckout && (!decision.confirmOrderNow() || customerRequestedInvoiceNow)) {
             if (session.inCheckout() || decision.draftUpdate() != null || customerRequestedInvoiceNow) {
                 TurnProgressPublisher.emit("validating_order", "Validando disponibilidad y preparando tu resumen...");
             }
@@ -406,7 +423,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 && (isExplicitConfirmationWord || (decision.confirmOrderNow() && isAffirmative(normText)));
 
         // Guardrail supremo sobre estado del checkout: límites de cantidad, stock, entrega y pasos Honduras
-        if (!decision.cancelCheckout() && nextStep != CheckoutStep.HUMAN
+        if (!effectiveCancelCheckout && nextStep != CheckoutStep.HUMAN
                 && (session.inCheckout() || allowConfirmNow || session.getCheckout() != null)) {
             CheckoutDraft draft = session.getCheckout();
             if (allowConfirmNow && draft == null) {
@@ -451,14 +468,14 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     CheckoutStep requiredStep = computeNextPendingStep(draft, prodForDraft);
                     boolean askedSaturday = HondurasDeliveryPolicy.mentionsSaturday(normText);
                     boolean askedSpecificDate = HondurasDeliveryPolicy.mentionsSpecificDate(normText);
+                    boolean isQuestion = aiNonDataIntent
+                            || isCheckoutQuestion(rawText, normText, prevStep, effectiveLocation);
 
                     if (requiredStep != CheckoutStep.CONFIRM) {
                         // Nunca permitir confirmar ni saltar por encima del campo pendiente/inválido
                         allowConfirmNow = false;
                         boolean skippedAhead = stepOrder(nextStep) > stepOrder(requiredStep);
                         boolean rejectedCurrent = (validationError != null);
-                        boolean isQuestion = aiNonDataIntent
-                                || isCheckoutQuestion(rawText, normText, prevStep, effectiveLocation);
 
                         if (rejectedCurrent && !isQuestion) {
                             session.setStep(requiredStep);
@@ -541,7 +558,13 @@ public class SalesEngineService implements ProcessMessageUseCase {
                         } else if (askedSpecificDate) {
                             replyText = HondurasDeliveryPolicy.buildSpecificDateReply(draft.address)
                                     + "\n\n" + buildConciseOrderSummary(tenantId, draft);
-                        } else if (justEnteredConfirm || !replyText.toLowerCase(Locale.ROOT).contains("confirm")) {
+                        } else if (justEnteredConfirm) {
+                            replyText = buildConciseOrderSummary(tenantId, draft);
+                        } else if (isQuestion && !replyText.isBlank()) {
+                            if (!replyText.toLowerCase(Locale.ROOT).contains("confirm")) {
+                                replyText = replyText.trim() + "\n\nEscribe Confirmar si deseas registrar tu pedido.";
+                            }
+                        } else if (!replyText.toLowerCase(Locale.ROOT).contains("confirm")) {
                             replyText = buildConciseOrderSummary(tenantId, draft);
                         }
                     }
@@ -638,10 +661,13 @@ public class SalesEngineService implements ProcessMessageUseCase {
         }
 
         // 10c. Guardrail determinista: Consultas de descuento/rebaja para pedidos <= 4 piezas de no-SET
-        if (containsAny(normText, "mejoras precio", "mejora precio", "mejorar precio", "descuento", "rebaja", "rebajas", "descuentos", "por mayor", "mayoreo")
+        if (containsAny(normText, "mejoras precio", "mejora precio", "mejorar precio", "descuento", "rebaja", "rebajas", "descuentos", "por mayor", "mayoreo", "lo menos", "ultimo precio")
                 && (session.getCheckout() == null || session.getCheckout().quantity < HondurasDeliveryPolicy.humanHandoverThreshold(selectedProduct, catalog))) {
             if (replyText.toLowerCase().contains("mayoreo") || replyText.toLowerCase().contains("especialista")) {
-                replyText = "Los precios publicados en nuestro catálogo son fijos y finales para pedidos de hasta 4 piezas; no realizamos rebajas ni descuentos adicionales. Todos nuestros modelos cuentan con envío gratis en Honduras vía Cargo Expreso y pago contra entrega.";
+                String priceLead = selectedProduct != null
+                        ? "El precio de " + selectedProduct.name() + " es " + Money.lempiras(selectedProduct.salePrice()) + ". "
+                        : "";
+                replyText = priceLead + "Los precios publicados en nuestro catálogo son fijos y finales para pedidos de hasta 4 piezas; no realizamos rebajas ni descuentos adicionales. Todos nuestros modelos cuentan con envío gratis en Honduras vía Cargo Expreso y pago contra entrega.";
                 if (session.inCheckout()) {
                     replyText += "\n\n" + buildPromptForStep(nextStep, session.getCheckout());
                 }
@@ -1138,7 +1164,8 @@ public class SalesEngineService implements ProcessMessageUseCase {
             return null;
         }
 
-        if (targetProduct != null && !targetProduct.sku().equalsIgnoreCase(draft.productSku)) {
+        boolean productSwitched = targetProduct != null && !targetProduct.sku().equalsIgnoreCase(draft.productSku);
+        if (productSwitched) {
             draft.applyProduct(targetProduct);
         }
 
@@ -1155,32 +1182,90 @@ public class SalesEngineService implements ProcessMessageUseCase {
             currentDraft.whatsappOnly = true;
         }
 
+        // Variante/color opcional elegido por el cliente
+        if (update != null && update.selectedColor() != null && !update.selectedColor().isBlank()) {
+            String cleanColor = update.selectedColor().trim();
+            if (cleanColor.length() <= 60 && !cleanColor.contains("?") && !cleanColor.contains("¿")) {
+                currentDraft.selectedColor = cleanColor;
+            }
+        }
+
         boolean isQuestion = aiNonDataIntent || isCheckoutQuestion(rawText, normalizeCommand(rawText), prevStep, location);
 
         // A2 (Slot-filling): extraer datos adicionales válidos presentes en el mismo turno sin sobrescribir datos previos
-        if (!isQuestion && rawText != null && !rawText.isBlank()) {
-            if (prevStep != CheckoutStep.ADDRESS && prevStep != CheckoutStep.PHONE
-                    && hasExplicitQuantityInMessage(rawText)) {
-                Integer multiQty = parseQuantityFromText(rawText);
-                if (multiQty != null && multiQty > 0) {
-                    currentDraft.quantity = multiQty;
-                    currentDraft.quantityConfirmed = true;
-                    currentDraft.quantityLabel = multiQty + (multiQty == 1 ? " unidad" : " unidades");
-                    currentDraft.recalculate();
+        if (rawText != null && !rawText.isBlank()) {
+            if (!isQuestion) {
+                if (prevStep != CheckoutStep.ADDRESS && prevStep != CheckoutStep.PHONE
+                        && hasExplicitQuantityInMessage(rawText)) {
+                    Integer multiQty = parseQuantityFromText(rawText);
+                    if (multiQty != null && multiQty > 0) {
+                        currentDraft.quantity = multiQty;
+                        currentDraft.quantityConfirmed = true;
+                        currentDraft.quantityLabel = multiQty + (multiQty == 1 ? " unidad" : " unidades");
+                        currentDraft.recalculate();
+                    }
                 }
-            }
-            if ((currentDraft.phone == null || currentDraft.phone.isBlank()) && prevStep != CheckoutStep.INVOICE_RTN) {
-                HondurasOrderValidator.normalizeAndValidatePhone(rawText).ifPresent(p -> currentDraft.phone = p);
-            }
-            if ((currentDraft.address == null || currentDraft.address.isBlank()) && prevStep != CheckoutStep.ADDRESS) {
-                HondurasOrderValidator.extractCityHint(rawText).ifPresent(city -> currentDraft.addressHint = city);
+                if ((currentDraft.phone == null || currentDraft.phone.isBlank()) && prevStep != CheckoutStep.INVOICE_RTN) {
+                    HondurasOrderValidator.normalizeAndValidatePhone(rawText).ifPresent(p -> currentDraft.phone = p);
+                }
+                if ((currentDraft.address == null || currentDraft.address.isBlank()) && prevStep != CheckoutStep.ADDRESS) {
+                    if (update != null && update.deliveryAddress() != null
+                            && HondurasOrderValidator.isValidHondurasAddress(update.deliveryAddress(), location)) {
+                        currentDraft.address = update.deliveryAddress().trim();
+                        currentDraft.agencyPickup = HondurasOrderValidator.isAgencyAddress(currentDraft.address);
+                    } else {
+                        HondurasOrderValidator.extractCityHint(rawText).ifPresent(city -> currentDraft.addressHint = city);
+                    }
+                }
+                if ((currentDraft.name == null || currentDraft.name.isBlank()) && prevStep != CheckoutStep.NAME
+                        && update != null && HondurasOrderValidator.isValidFullName(update.customerName())) {
+                    currentDraft.name = HondurasOrderValidator.extractCleanFullName(update.customerName());
+                    currentDraft.recipientName = currentDraft.name;
+                }
+            } else {
+                // Turno mixto (dato válido + pregunta en el mismo mensaje, ej. "Soy Juan Pérez, ¿tienen en negro?"):
+                // guardar silenciosamente solo datos inequívocamente presentes en el mensaje sin lanzar validationError
+                String normRaw = normalizeCommand(rawText);
+                if (currentDraft.name == null || currentDraft.name.isBlank()) {
+                    String nameCandidate = (update != null && update.customerName() != null && !update.customerName().isBlank())
+                            ? update.customerName() : rawText;
+                    if (HondurasOrderValidator.isValidFullName(nameCandidate)) {
+                        String cleanName = HondurasOrderValidator.extractCleanFullName(nameCandidate);
+                        if (containsAllNameTokens(normRaw, cleanName)) {
+                            currentDraft.name = cleanName;
+                            currentDraft.recipientName = cleanName;
+                        }
+                    }
+                }
+                if ((currentDraft.phone == null || currentDraft.phone.isBlank()) && prevStep != CheckoutStep.INVOICE_RTN) {
+                    HondurasOrderValidator.normalizeAndValidatePhone(rawText).ifPresent(p -> currentDraft.phone = p);
+                }
+                if ((currentDraft.address == null || currentDraft.address.isBlank())
+                        && update != null && update.deliveryAddress() != null
+                        && HondurasOrderValidator.isValidHondurasAddress(update.deliveryAddress(), location)
+                        && !update.deliveryAddress().contains("?")
+                        && containsAllNameTokens(normRaw, update.deliveryAddress())) {
+                    currentDraft.address = update.deliveryAddress().trim();
+                    currentDraft.agencyPickup = HondurasOrderValidator.isAgencyAddress(currentDraft.address);
+                }
+                if (prevStep != CheckoutStep.ADDRESS && prevStep != CheckoutStep.PHONE
+                        && hasExplicitQuantityInMessage(rawText)) {
+                    Integer multiQty = parseQuantityFromText(rawText);
+                    if (multiQty != null && multiQty > 0) {
+                        currentDraft.quantity = multiQty;
+                        currentDraft.quantityConfirmed = true;
+                        currentDraft.quantityLabel = multiQty + (multiQty == 1 ? " unidad" : " unidades");
+                        currentDraft.recalculate();
+                    }
+                }
             }
         }
 
         String validationError = null;
 
         // 1. Validar entrada directa del turno actual según el paso previo (protege contra errores del LLM)
-        if (!isQuestion && rawText != null && !rawText.isBlank()) {
+        // Si el cliente cambió de producto en este turno (productSwitched), no interpretar la frase de cambio como dirección/nombre/teléfono
+        if (!isQuestion && !productSwitched && rawText != null && !rawText.isBlank()) {
             switch (prevStep) {
                 case NAME -> {
                     String candidateName = (update != null && update.customerName() != null && !update.customerName().isBlank())
@@ -1363,6 +1448,26 @@ public class SalesEngineService implements ProcessMessageUseCase {
         return validationError;
     }
 
+    /** Verifica que todos los tokens relevantes (>= 2 chars) de un dato extraído realmente estén presentes en el mensaje del cliente. */
+    private boolean containsAllNameTokens(String normRaw, String candidate) {
+        if (normRaw == null || normRaw.isBlank() || candidate == null || candidate.isBlank()) {
+            return false;
+        }
+        String normCandidate = normalizeCommand(candidate);
+        String[] tokens = normCandidate.split("\\s+");
+        int checked = 0;
+        for (String t : tokens) {
+            if (t.length() < 2) {
+                continue;
+            }
+            if (!normRaw.contains(t)) {
+                return false;
+            }
+            checked++;
+        }
+        return checked >= 2;
+    }
+
     private void healPollutedCheckoutDraft(ChatSession session, List<Product> catalog) {
         CheckoutDraft draft = session.getCheckout();
         if (draft == null) {
@@ -1542,7 +1647,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 ? "\n- Factura RTN: " + d.rtn + (d.businessName != null && !d.businessName.isBlank() ? " (" + d.businessName + ")" : "")
                 : "";
         Map<String, String> vars = Map.of(
-                "producto", d.productName != null ? d.productName : "",
+                "producto", d.effectiveProductLabel(),
                 "cantidad", d.effectiveQuantityLabel(),
                 "total", Money.lempiras(d.total),
                 "nombre", d.name != null ? d.name : "",
@@ -1559,14 +1664,12 @@ public class SalesEngineService implements ProcessMessageUseCase {
             }
         }
         return "Resumen de tu pedido listo para confirmar:\n"
-                + "- Producto: " + d.productName + " (" + d.effectiveQuantityLabel() + ")\n"
+                + "- Producto: " + d.effectiveProductLabel() + " (" + d.effectiveQuantityLabel() + ")\n"
                 + "- Total: " + Money.lempiras(d.total) + " (Envío gratis)\n"
                 + "- Cliente: " + d.name + " | Tel: " + d.phone + waNote + "\n"
                 + "- Entrega estimada (" + window + "): " + d.address
                 + invLine + "\n\n"
-                + (d.requiresInvoice
-                    ? "Escribe Confirmar para registrar tu pedido."
-                    : "Escribe Confirmar para registrar tu pedido (o dime si necesitas factura con RTN).");
+                + "Escribe Confirmar para registrar tu pedido.";
     }
 
     /**
@@ -1613,7 +1716,13 @@ public class SalesEngineService implements ProcessMessageUseCase {
         boolean inModifyChoice = "ASK".equals(draft.pendingEdit)
                 || normText.startsWith("modificar ")
                 || normText.startsWith("cambiar ")
-                || normText.startsWith("corregir ");
+                || normText.startsWith("cambia ")
+                || normText.startsWith("corregir ")
+                || normText.startsWith("corrige ")
+                || normText.startsWith("actualizar ")
+                || normText.startsWith("actualiza ")
+                || ((normText.contains("telefono") || normText.contains("celular") || normText.contains("numero"))
+                        && HondurasOrderValidator.normalizeAndValidatePhone(rawText).isPresent());
 
         if (!inModifyChoice) {
             return Optional.empty();
@@ -1852,6 +1961,12 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 || (bestRule.name() != null && bestRule.name().toLowerCase(Locale.ROOT).contains("identidad"));
 
         Product currentProd = isIdentityRule ? null : resolveProductBySku(session.getSelectedSku(), catalog).orElse(null);
+        if (currentProd == null && !isIdentityRule && session.getCheckout() != null) {
+            currentProd = resolveProductBySku(session.getCheckout().productSku, catalog).orElse(null);
+        }
+        if (currentProd == null && !isIdentityRule) {
+            currentProd = matchProductFromCatalog(expandedNormText, catalog).orElse(null);
+        }
         String baseReply = bestRule.response();
         if (baseReply == null || baseReply.isBlank()) {
             if (currentProd != null) {
@@ -1862,6 +1977,18 @@ public class SalesEngineService implements ProcessMessageUseCase {
         }
         if (baseReply == null || baseReply.isBlank()) {
             return Optional.empty();
+        }
+
+        // Regla Precio-Primero: en consultas de "cuanto es lo menos" / descuento / rebaja,
+        // siempre lanzar primero el precio real del producto desde BD y después la política de precio fijo.
+        boolean isPriceDiscountRule = "Precios".equalsIgnoreCase(bestRule.category())
+                || (bestRule.name() != null && (bestRule.name().toLowerCase(Locale.ROOT).contains("mejor precio")
+                || bestRule.name().toLowerCase(Locale.ROOT).contains("descuento")));
+        if (isPriceDiscountRule && currentProd != null) {
+            String formattedPrice = Money.lempiras(currentProd.salePrice());
+            if (!baseReply.contains(formattedPrice)) {
+                baseReply = "El precio de " + currentProd.name() + " es " + formattedPrice + ". " + baseReply;
+            }
         }
 
         String finalReply = HondurasDeliveryPolicy.sanitizeCustomerReply(baseReply);
@@ -1879,7 +2006,11 @@ public class SalesEngineService implements ProcessMessageUseCase {
             CheckoutStep required = computeNextPendingStep(draft, prodForDraft);
             session.setStep(required);
             stepToKeep = required;
-            finalReply = finalReply + "\n\n" + buildPromptForStep(tenantId, required, draft);
+            if (required == CheckoutStep.CONFIRM && prevStep == CheckoutStep.CONFIRM) {
+                finalReply = finalReply + "\n\nSi deseas continuar con tu pedido, escribe Confirmar (o dime si quieres modificar algún dato).";
+            } else {
+                finalReply = finalReply + "\n\n" + buildPromptForStep(tenantId, required, draft);
+            }
         }
 
         if (isIdentityRule && !session.inCheckout()) {
@@ -1902,6 +2033,9 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 .replaceAll("\\bkiero\\b", "quiero")
                 .replaceAll("\\bpresio\\b", "precio")
                 .replaceAll("\\bmand[ae]n\\b", "envian")
+                .replaceAll("\\bxq\\b", "porque")
+                .replaceAll("\\bq\\b", "que")
+                .replaceAll("\\bpa\\b", "para")
                 .replaceAll("\\s+", " ")
                 .trim();
     }
@@ -2507,9 +2641,9 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 "cotizar", "cotizacion", "color", "colores", "medida", "medidas", "dimensiones", "tamano",
                 "mide", "peso", "soporta", "material", "calidad", "foto", "fotos", "imagen", "imagenes",
                 "real", "reales", "video", "videos", "videito", "clip", "garantia", "envio", "horario", "horarios",
-                "roatan", "utila", "transferencia", "tarjeta", "otro modelo", "otros modelos", "catalogo",
+                "roatan", "utila", "guanaja", "isla", "islas", "transferencia", "tarjeta", "otro modelo", "otros modelos", "catalogo",
                 "sabado", "sabados", "fecha", "cuando llega", "cuanto tarda", "armado", "instructivo", "manual",
-                "descuento", "rebaja", "mejor precio", "mejoras precio", "mejora precio", "rebajas", "descuentos",
+                "descuento", "rebaja", "mejor precio", "mejoras precio", "mejora precio", "rebajas", "descuentos", "lo menos", "ultimo precio",
                 "mayoreo", "por mayor", "disponible", "disponibles", "stock", "existencia", "tienen", "tienes",
                 "como funciona", "como pago", "como es", "donde estan", "ubicacion", "tienda", "sucursal",
                 "forza", "forsa", "dhl", "fedex", "servientrega", "paqueteria",

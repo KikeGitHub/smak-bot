@@ -15,11 +15,12 @@ class PromptPlaybookRegistryTest {
     private final PromptPlaybookRegistry registry = new PromptPlaybookRegistry();
 
     @Test
-    @DisplayName("Carga correctamente core/persona_y_seguridad.md y los 6 módulos .md desde classpath")
-    void testLoadsCoreAndAllSixModules() {
+    @DisplayName("Carga correctamente core/persona_y_seguridad.md y los 7 módulos .md desde classpath")
+    void testLoadsCoreAndAllSevenModules() {
         assertFalse(registry.getCorePrompt().isBlank(), "Core prompt debe cargarse desde classpath");
-        assertEquals(6, registry.availableModules().size());
+        assertEquals(7, registry.availableModules().size());
 
+        assertTrue(registry.getModule("cotizacion").isPresent());
         assertTrue(registry.getModule("venta").isPresent());
         assertTrue(registry.getModule("pago").isPresent());
         assertTrue(registry.getModule("tracking").isPresent());
@@ -28,6 +29,9 @@ class PromptPlaybookRegistryTest {
         assertTrue(registry.getModule("garantias_soporte").isPresent());
 
         // Aliases
+        assertTrue(registry.getModule("cotizaciones").isPresent());
+        assertTrue(registry.getModule("precio").isPresent());
+        assertTrue(registry.getModule("descuento").isPresent());
         assertTrue(registry.getModule("pagos").isPresent());
         assertTrue(registry.getModule("rastreo").isPresent());
         assertTrue(registry.getModule("fotos").isPresent());
@@ -40,7 +44,9 @@ class PromptPlaybookRegistryTest {
         ChatSession idle = new ChatSession("smak:WEB:pb-1", "smak", Channel.WEB);
 
         assertEquals(List.of(), registry.selectModuleNamesForTurn(idle, "hola"));
-        assertEquals(List.of(PromptPlaybookRegistry.MODULE_VENTA),
+        assertEquals(List.of(PromptPlaybookRegistry.MODULE_COTIZACION),
+                registry.selectModuleNamesForTurn(idle, "cuanto es lo menos"));
+        assertEquals(List.of(PromptPlaybookRegistry.MODULE_COTIZACION, PromptPlaybookRegistry.MODULE_VENTA),
                 registry.selectModuleNamesForTurn(idle, "cuanto cuesta la silla gamer"));
         assertEquals(List.of(PromptPlaybookRegistry.MODULE_TRACKING),
                 registry.selectModuleNamesForTurn(idle, "donde va mi pedido smak-ord-1001"));

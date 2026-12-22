@@ -54,7 +54,8 @@ public final class HondurasOrderValidator {
     );
 
     private static final Pattern MULTI_SLOT_NAME_SPLIT = Pattern.compile(
-            "(?i)(?:,|\\s+y\\s+|\\s+pero\\s+|\\s+para\\s+)\\s*(?:quiero|kiero|necesito|dame|m[aá]ndame|env[ií]a|ser[ií]an|son|direcci[oó]n|tel[eé]fono|cel|n[uú]mero|en\\s+la\\s+col|en\\s+barrio|en\\s+san\\s+pedro|en\\s+tegucigalpa|solo\\s+whats).*"
+            "(?i)(?:,|\\s+y\\s+|\\s+pero\\s+|\\s+para\\s+)\\s*(?:(?:mi\\s+)?(?:direcci[oó]n|tel[eé]fono|cel(?:ular)?|n[uú]mero|whatsapp)|quiero|kiero|necesito|dame|m[aá]ndame|env[ií]a|ser[ií]an|son|en\\s+la\\s+col|en\\s+barrio|en\\s+san\\s+pedro|en\\s+tegucigalpa|solo\\s+whats|¿|\\?).*"
+                    + "|(?:,|\\s+y\\s+|\\s+)(?:\\+?504[-\\s]?)?[23789]\\d{3}[-\\s]?\\d{4}.*"
     );
 
     private static final Set<String> VAGUE_ADDRESSES = Set.of(

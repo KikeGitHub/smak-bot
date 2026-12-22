@@ -1,0 +1,245 @@
+package com.smakbot.core.application.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smakbot.core.application.engine.HondurasDeliveryPolicy;
+import com.smakbot.core.domain.model.BotReply;
+import com.smakbot.core.domain.model.Channel;
+import com.smakbot.core.domain.model.ChatSession;
+import com.smakbot.core.domain.model.CheckoutDraft;
+import com.smakbot.core.domain.model.CheckoutStep;
+import com.smakbot.core.domain.model.IncomingMessage;
+import com.smakbot.core.domain.model.Product;
+import com.smakbot.core.domain.model.Tenant;
+import com.smakbot.core.domain.ports.out.AiSalesAssistantPort;
+import com.smakbot.core.domain.ports.out.ChatSessionRepositoryPort;
+import com.smakbot.core.domain.ports.out.OrderRepositoryPort;
+import com.smakbot.core.domain.ports.out.ProductRepositoryPort;
+import com.smakbot.core.domain.ports.out.TenantRepositoryPort;
+import com.smakbot.core.infrastructure.adapter.out.openai.OpenAiSalesAssistantAdapter;
+import com.smakbot.core.infrastructure.persistence.entity.BotRuleEntity;
+import com.smakbot.core.infrastructure.persistence.repository.SpringDataBotRuleRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class SalesFlowInterruptionAndPriceFirstTest {
+
+    private Map<String, ChatSession> sessionStore;
+    private SalesEngineService salesEngine;
+    private Product gamerChair;
+
+    @BeforeEach
+    void setUp() {
+        TenantRepositoryPort tenantRepo = mock(TenantRepositoryPort.class);
+        ProductRepositoryPort productRepo = mock(ProductRepositoryPort.class);
+        OrderRepositoryPort orderRepo = mock(OrderRepositoryPort.class);
+        SpringDataBotRuleRepository botRuleRepo = mock(SpringDataBotRuleRepository.class);
+        sessionStore = new ConcurrentHashMap<>();
+        ChatSessionRepositoryPort sessionRepo = new ChatSessionRepositoryPort() {
+            @Override
+            public Optional<ChatSession> findById(String sessionId) {
+                return Optional.ofNullable(sessionStore.get(sessionId));
+            }
+
+            @Override
+            public ChatSession save(ChatSession session) {
+                sessionStore.put(session.getId(), session);
+                return session;
+            }
+
+            @Override
+            public void deleteById(String sessionId) {
+                sessionStore.remove(sessionId);
+            }
+        };
+
+        Tenant smakTenant = new Tenant("smak", "SMAK Muebles", "Honduras", "HNL", "+504 3306-2631", true);
+        gamerChair = new Product(
+                UUID.randomUUID(),
+                "smak",
+                "SKM-955-CA-NE",
+                "Silla Gamer Smak - Giratoria 360° Reclinable",
+                "Silla gamer ergonómica con soporte lumbar.",
+                new BigDecimal("2200"),
+                new BigDecimal("1899"),
+                10,
+                "65x65x125 cm",
+                "130 kg",
+                "Negro",
+                "Sillas y Bancos",
+                List.of("silla gamer", "silla", "gamer", "reclinable"),
+                List.of("https://static.wixstatic.com/media/f6ccd1_test~mv2.png"),
+                true
+        );
+
+        when(tenantRepo.findById("smak")).thenReturn(Optional.of(smakTenant));
+        when(productRepo.findActiveByTenant("smak")).thenReturn(List.of(gamerChair));
+        lenient().when(productRepo.findFreshBySku(eq("smak"), anyString())).thenAnswer(inv -> {
+            String sku = inv.getArgument(1);
+            return gamerChair.sku().equalsIgnoreCase(sku) ? Optional.of(gamerChair) : Optional.empty();
+        });
+        lenient().when(productRepo.findById(gamerChair.id())).thenReturn(Optional.of(gamerChair));
+        lenient().when(productRepo.tryDecrementStock(anyString(), any(UUID.class), anyInt())).thenReturn(true);
+        when(orderRepo.countByTenant("smak")).thenReturn(5L);
+        when(orderRepo.existsByOrderNumber(any())).thenReturn(false);
+
+        BotRuleEntity bestPriceRule = new BotRuleEntity();
+        bestPriceRule.setId("rule-mejor-precio");
+        bestPriceRule.setTenantId("smak");
+        bestPriceRule.setName("Mejor Precio / Descuento por Volumen");
+        bestPriceRule.setCategory("Precios");
+        bestPriceRule.setType("FAQ");
+        bestPriceRule.setEnabled(true);
+        bestPriceRule.setTrainingPhrases(List.of("lo menos", "cuanto es lo menos", "descuento", "rebaja", "ultimo precio"));
+        bestPriceRule.setResponse(
+                "Los precios publicados en nuestro catálogo son fijos y finales para pedidos de hasta 4 piezas; no realizamos rebajas ni descuentos adicionales. Todos nuestros modelos incluyen envío gratis por Cargo Expreso y pago contra entrega en todo Honduras."
+        );
+
+        BotRuleEntity islandsRule = new BotRuleEntity();
+        islandsRule.setId("rule-islands");
+        islandsRule.setTenantId("smak");
+        islandsRule.setName("Envíos a Islas de la Bahía");
+        islandsRule.setCategory("Envíos y Entregas");
+        islandsRule.setType("FAQ");
+        islandsRule.setEnabled(true);
+        islandsRule.setTrainingPhrases(List.of("envios a isla", "envios a islas", "roatan", "utila", "guanaja", "islas de la bahia"));
+        islandsRule.setResponse(
+                "Para Islas de la Bahía (Roatán, Útila y Guanaja) despachamos sin costo hasta el muelle de cabotaje de La Ceiba con transferencia previa; el cliente cubre el ferry."
+        );
+
+        when(botRuleRepo.findByTenantIdOrderByCreatedAtAsc("smak"))
+                .thenReturn(List.of(bestPriceRule, islandsRule));
+
+        AiSalesAssistantPort fallbackAssistant = new OpenAiSalesAssistantAdapter(
+                "", "gpt-4.1-mini", "https://api.openai.com/v1", new ObjectMapper()
+        );
+        CheckoutPromptService promptService = new CheckoutPromptService(null);
+
+        salesEngine = new SalesEngineService(
+                tenantRepo, productRepo, orderRepo, sessionRepo, fallbackAssistant,
+                botRuleRepo, null, null, promptService
+        );
+    }
+
+    @Test
+    @DisplayName("'cuanto es lo menos' lanza primero el precio real del producto y después la política sin descuentos, sin \\n literales ni oferta de RTN")
+    void testCuantoEsLoMenosShowsPriceFirstAndNoLiteralNewlines() {
+        String sessionId = "smak:WHATSAPP:test-price-first";
+        ChatSession session = new ChatSession(sessionId, "smak", Channel.WHATSAPP);
+        session.setSelectedSku(gamerChair.sku());
+        CheckoutDraft draft = CheckoutDraft.start(gamerChair, 1, "SMAK-ORD-1006", true);
+        draft.name = "Adrian Garcia";
+        draft.address = "city gym puerto cortes";
+        draft.phone = "9876-5432";
+        session.setCheckout(draft);
+        session.setStep(CheckoutStep.CONFIRM);
+        sessionStore.put(sessionId, session);
+
+        BotReply reply = salesEngine.process(
+                new IncomingMessage("smak", Channel.WHATSAPP, "test-price-first", "cuanto es lo menos", null, null)
+        );
+
+        String text = reply.text();
+        assertFalse(text.contains("\\n"), "No debe contener \\n literales: " + text);
+        assertFalse(text.toLowerCase().contains("rtn"), "No debe ofrecer factura con RTN proactivamente: " + text);
+
+        int priceIdx = text.indexOf("1,899");
+        int policyIdx = text.toLowerCase().indexOf("precios publicados");
+        assertTrue(priceIdx >= 0, "Debe incluir el precio real L.1,899: " + text);
+        assertTrue(policyIdx > priceIdx, "El precio debe aparecer ANTES de la política de no descuentos: " + text);
+        assertEquals(CheckoutStep.CONFIRM, reply.step());
+    }
+
+    @Test
+    @DisplayName("En paso NAME, preguntar 'Tienes envios a isla' NO guarda la pregunta como nombre, responde desde BD y retoma pidiendo nombre")
+    void testSideQuestionDuringNameDoesNotPolluteNameAndResumes() {
+        String sessionId = "smak:WHATSAPP:test-side-q";
+        ChatSession session = new ChatSession(sessionId, "smak", Channel.WHATSAPP);
+        session.setSelectedSku(gamerChair.sku());
+        session.setCheckout(CheckoutDraft.start(gamerChair, 1, "SMAK-ORD-1007", true));
+        session.setStep(CheckoutStep.NAME);
+        sessionStore.put(sessionId, session);
+
+        BotReply reply = salesEngine.process(
+                new IncomingMessage("smak", Channel.WHATSAPP, "test-side-q", "Tienes envios a isla", null, null)
+        );
+
+        ChatSession updated = sessionStore.get(sessionId);
+        assertTrue(updated.getCheckout().name == null || updated.getCheckout().name.isBlank(),
+                "No debe guardar la pregunta como nombre, pero guardó: " + updated.getCheckout().name);
+        assertEquals(CheckoutStep.NAME, reply.step());
+        assertTrue(reply.text().toLowerCase().contains("la ceiba") || reply.text().toLowerCase().contains("roatan"),
+                "Debe responder con la política real de islas desde BD: " + reply.text());
+        assertTrue(reply.text().toLowerCase().contains("nombre"),
+                "Debe retomar pidiendo el nombre completo: " + reply.text());
+    }
+
+    @Test
+    @DisplayName("En paso NAME, escribir 'Kiero 3' actualiza la cantidad a 3 sin romper el checkout y sigue pidiendo nombre")
+    void testTypoQuantityUpdateDuringNamePreservesCheckout() {
+        String sessionId = "smak:WHATSAPP:test-kiero-3";
+        ChatSession session = new ChatSession(sessionId, "smak", Channel.WHATSAPP);
+        session.setSelectedSku(gamerChair.sku());
+        session.setCheckout(CheckoutDraft.start(gamerChair, 1, "SMAK-ORD-1008", false));
+        session.setStep(CheckoutStep.NAME);
+        sessionStore.put(sessionId, session);
+
+        BotReply reply = salesEngine.process(
+                new IncomingMessage("smak", Channel.WHATSAPP, "test-kiero-3", "Kiero 3", null, null)
+        );
+
+        ChatSession updated = sessionStore.get(sessionId);
+        assertNotNull(updated.getCheckout());
+        assertEquals(3, updated.getCheckout().quantity);
+        assertEquals(CheckoutStep.NAME, reply.step());
+        assertTrue(reply.text().toLowerCase().contains("nombre"),
+                "Debe continuar pidiendo el nombre completo: " + reply.text());
+    }
+
+    @Test
+    @DisplayName("En paso NAME, escribir 'Ya no quiero' cancela el checkout limpiamente y vuelve a IDLE")
+    void testAbandonCheckoutDuringNameReturnsToIdle() {
+        String sessionId = "smak:WHATSAPP:test-abandon";
+        ChatSession session = new ChatSession(sessionId, "smak", Channel.WHATSAPP);
+        session.setSelectedSku(gamerChair.sku());
+        session.setCheckout(CheckoutDraft.start(gamerChair, 1, "SMAK-ORD-1009", true));
+        session.setStep(CheckoutStep.NAME);
+        sessionStore.put(sessionId, session);
+
+        BotReply reply = salesEngine.process(
+                new IncomingMessage("smak", Channel.WHATSAPP, "test-abandon", "Ya no quiero", null, null)
+        );
+
+        ChatSession updated = sessionStore.get(sessionId);
+        assertNull(updated.getCheckout(), "El borrador debe limpiarse al desistir");
+        assertEquals(CheckoutStep.IDLE, reply.step());
+    }
+
+    @Test
+    @DisplayName("CheckoutPromptService y HondurasDeliveryPolicy convierten \\n literales en saltos de línea reales")
+    void testLiteralNewlinesAreNormalized() {
+        String raw = "Resumen:\\n- Producto: {producto}\\n\\nEscribe Confirmar.";
+        String rendered = CheckoutPromptService.applyVariables(raw, Map.of("producto", "Silla Wynn"));
+        assertFalse(rendered.contains("\\n"));
+        assertTrue(rendered.contains("\n- Producto: Silla Wynn\n\n"));
+
+        String sanitized = HondurasDeliveryPolicy.sanitizeCustomerReply("Hola\\nMundo");
+        assertEquals("Hola\nMundo", sanitized);
+    }
+}

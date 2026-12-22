@@ -73,8 +73,12 @@ public record Order(
                 ? "Factura RTN: " + d.rtn + (d.businessName != null ? " (" + d.businessName + ")" : "")
                 : "Consumidor Final";
         String waAudit = d.whatsappOnly ? " · Obs: Solo recibe llamadas por WhatsApp" : "";
+        String colorAudit = (d.selectedColor != null && !d.selectedColor.isBlank())
+                ? " · Color: " + d.selectedColor.trim()
+                : "";
         String initNote = "Pedido registrado en BD · Teléfono cliente: " + d.phone
                 + " · Entrega: " + d.address
+                + colorAudit
                 + " · " + invoiceNote + waAudit;
 
         List<OrderAuditEvent> events = List.of(new OrderAuditEvent(

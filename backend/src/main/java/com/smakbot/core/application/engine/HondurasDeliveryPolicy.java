@@ -239,7 +239,9 @@ public final class HondurasDeliveryPolicy {
         if (rawText == null || rawText.isBlank()) {
             return "";
         }
-        String text = rawText;
+        String text = rawText
+                .replace("\\r\\n", "\n")
+                .replace("\\n", "\n");
 
         // 1. Eliminar emojis y símbolos decorativos manteniendo caracteres del español y viñetas normales
         text = SURROGATE_OR_SYMBOL_EMOJI.matcher(text).replaceAll("");

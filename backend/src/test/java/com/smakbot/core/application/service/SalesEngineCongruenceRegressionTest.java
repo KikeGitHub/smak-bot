@@ -497,4 +497,226 @@ class SalesEngineCongruenceRegressionTest {
         assertEquals(2, realPhotoReply.images().size());
         assertTrue(realPhotoReply.images().get(0).contains("real_art0001_0.jpg"));
     }
+
+    @Test
+    @DisplayName("Matriz de continuidad comercial (10 escenarios): interrupciones, slot-filling, cambio de producto, color, mayoreo y blindaje CONFIRM")
+    void testTenScenarioCommercialContinuityMatrix() {
+        Product executiveDesk = new Product(
+                UUID.randomUUID(), "smak", "SMK-DESK-002",
+                "Escritorio Ejecutivo Nogal", "Escritorio amplio para oficina.",
+                new BigDecimal("4200"), new BigDecimal("3500"), 8,
+                "140x70x75 cm", "90 kg", "Nogal, Blanco", "Escritorios",
+                List.of("escritorio", "ejecutivo", "nogal"),
+                List.of("https://cdn.example.com/desk.jpg"), true
+        );
+        Product diningSet = new Product(
+                UUID.randomUUID(), "smak", "SMK-SET-COM-01",
+                "Set Comedor 4 Sillas Roble", "Set de comedor completo.",
+                new BigDecimal("9500"), new BigDecimal("7990"), 6,
+                "120x80 cm", "120 kg", "Roble", "Comedores",
+                List.of("set", "comedor", "mesa"),
+                List.of("https://cdn.example.com/set.jpg"), true
+        );
+        List<Product> fullCatalog = List.of(gamerChair, executiveDesk, diningSet);
+        when(productRepo.findActiveByTenant("smak")).thenReturn(fullCatalog);
+        lenient().when(productRepo.findFreshBySku(eq("smak"), anyString())).thenAnswer(inv -> {
+            String sku = inv.getArgument(1);
+            return fullCatalog.stream().filter(p -> p.sku().equalsIgnoreCase(sku)).findFirst();
+        });
+
+        // Escenario 1: Pregunta precio durante NAME -> responde precio y vuelve a pedir nombre
+        String cid1 = "matrix-1-price-in-name";
+        String sid1 = ChatSession.buildId("smak", Channel.WHATSAPP, cid1);
+        ChatSession s1 = new ChatSession(sid1, "smak", Channel.WHATSAPP);
+        s1.setSelectedSku(gamerChair.sku());
+        s1.setCheckout(CheckoutDraft.start(gamerChair, 1, "SMAK-ORD-2001", false));
+        s1.setStep(CheckoutStep.NAME);
+        sessionStore.put(sid1, s1);
+
+        BotReply r1 = salesEngine.process(new IncomingMessage("smak", Channel.WHATSAPP, cid1, "¿Cuánto cuesta?", null));
+        assertEquals(CheckoutStep.NAME, r1.step());
+        assertTrue(r1.text().contains("3,990") || r1.text().contains("3990"), r1.text());
+        assertTrue(r1.text().toLowerCase().contains("nombre"), r1.text());
+
+        // Escenario 2: Pregunta colores durante ADDRESS -> responde colores y vuelve a pedir dirección
+        String cid2 = "matrix-2-colors-in-address";
+        String sid2 = ChatSession.buildId("smak", Channel.WHATSAPP, cid2);
+        ChatSession s2 = new ChatSession(sid2, "smak", Channel.WHATSAPP);
+        s2.setSelectedSku(gamerChair.sku());
+        CheckoutDraft d2 = CheckoutDraft.start(gamerChair, 1, "SMAK-ORD-2002", true);
+        d2.name = "Carlos Mendoza";
+        d2.recipientName = "Carlos Mendoza";
+        s2.setCheckout(d2);
+        s2.setStep(CheckoutStep.ADDRESS);
+        sessionStore.put(sid2, s2);
+
+        BotReply r2 = salesEngine.process(new IncomingMessage("smak", Channel.WHATSAPP, cid2, "¿Qué colores tienen?", null));
+        assertEquals(CheckoutStep.ADDRESS, r2.step());
+        assertTrue(r2.text().contains("Negro con Rojo"), r2.text());
+        assertTrue(r2.text().toLowerCase().contains("direcci"), r2.text());
+        assertTrue(r2.orderDraft().address == null || r2.orderDraft().address.isBlank());
+
+        // Escenario 3: Entrega nombre y teléfono juntos durante NAME -> guarda ambos y solicita cantidad
+        String cid3 = "matrix-3-name-and-phone";
+        String sid3 = ChatSession.buildId("smak", Channel.WHATSAPP, cid3);
+        ChatSession s3 = new ChatSession(sid3, "smak", Channel.WHATSAPP);
+        s3.setSelectedSku(gamerChair.sku());
+        s3.setCheckout(CheckoutDraft.start(gamerChair, 1, "SMAK-ORD-2003", false));
+        s3.setStep(CheckoutStep.NAME);
+        sessionStore.put(sid3, s3);
+
+        BotReply r3 = salesEngine.process(new IncomingMessage("smak", Channel.WHATSAPP, cid3, "Juan Pérez, mi teléfono es 9800-8559", null));
+        assertEquals(CheckoutStep.QUANTITY, r3.step());
+        assertEquals("Juan Pérez", r3.orderDraft().name);
+        assertEquals("9800-8559", r3.orderDraft().phone);
+
+        // Escenario 4: Dato válido + pregunta en el mismo mensaje (con mock LLM) -> guarda nombre y color, responde y avanza a QUANTITY
+        AiSalesAssistantPort mockAi = mock(AiSalesAssistantPort.class);
+        when(botRuleRepo.findByTenantIdOrderByCreatedAtAsc("smak")).thenReturn(List.of());
+        SalesEngineService engineWithAi = new SalesEngineService(
+                tenantRepo, productRepo, orderRepo, sessionRepo, mockAi, botRuleRepo, null, null, null
+        );
+        String cid4 = "matrix-4-mixed-data-and-question";
+        String sid4 = ChatSession.buildId("smak", Channel.WHATSAPP, cid4);
+        ChatSession s4 = new ChatSession(sid4, "smak", Channel.WHATSAPP);
+        s4.setSelectedSku(gamerChair.sku());
+        s4.setCheckout(CheckoutDraft.start(gamerChair, 1, "SMAK-ORD-2004", false));
+        s4.setStep(CheckoutStep.NAME);
+        sessionStore.put(sid4, s4);
+
+        when(mockAi.generateReply(any(), any(), any(), any(), any(), any(), any())).thenReturn(
+                new AssistantDecision(
+                        "Sí tenemos disponible en color Negro con Rojo. ¿Cuántas unidades deseas ordenar?",
+                        CheckoutStep.QUANTITY, gamerChair.sku(), false, false, false, false,
+                        new DraftUpdate(gamerChair.sku(), null, "Juan Pérez", null, null, null, null, null, null, "Negro con Rojo"),
+                        MessageIntent.FAQ_QUESTION
+                )
+        );
+        BotReply r4 = engineWithAi.process(new IncomingMessage("smak", Channel.WHATSAPP, cid4, "Soy Juan Pérez, ¿tienen en color Negro con Rojo?", null));
+        assertEquals(CheckoutStep.QUANTITY, r4.step());
+        assertEquals("Juan Pérez", r4.orderDraft().name);
+        assertEquals("Negro con Rojo", r4.orderDraft().selectedColor);
+        assertTrue(r4.text().contains("Negro con Rojo"), r4.text());
+
+        // Escenario 5: Cambia de producto durante checkout -> actualiza producto sin perder datos personales y limpia color anterior
+        String cid5 = "matrix-5-switch-product";
+        String sid5 = ChatSession.buildId("smak", Channel.WHATSAPP, cid5);
+        ChatSession s5 = new ChatSession(sid5, "smak", Channel.WHATSAPP);
+        s5.setSelectedSku(gamerChair.sku());
+        CheckoutDraft d5 = CheckoutDraft.start(gamerChair, 1, "SMAK-ORD-2005", true);
+        d5.name = "María López";
+        d5.recipientName = "María López";
+        d5.phone = "9811-2233";
+        d5.selectedColor = "Negro con Rojo";
+        s5.setCheckout(d5);
+        s5.setStep(CheckoutStep.ADDRESS);
+        sessionStore.put(sid5, s5);
+
+        when(mockAi.generateReply(any(), any(), any(), any(), any(), any(), any())).thenReturn(
+                new AssistantDecision(
+                        "Listo, cambiamos tu pedido al Escritorio Ejecutivo Nogal a L.3,500. ¿A qué dirección te lo enviamos?",
+                        CheckoutStep.ADDRESS, executiveDesk.sku(), false, false, false, false,
+                        new DraftUpdate(executiveDesk.sku(), 1, null, null, null, null, null, null, null, "Nogal"),
+                        MessageIntent.PURCHASE_INTENT
+                )
+        );
+        BotReply r5 = engineWithAi.process(new IncomingMessage("smak", Channel.WHATSAPP, cid5, "Mejor quiero el escritorio ejecutivo nogal", null));
+        assertEquals(CheckoutStep.ADDRESS, r5.step());
+        assertEquals(executiveDesk.sku(), r5.orderDraft().productSku);
+        assertEquals("María López", r5.orderDraft().name);
+        assertEquals("9811-2233", r5.orderDraft().phone);
+        assertEquals("Nogal", r5.orderDraft().selectedColor);
+
+        // Escenario 6: Pregunta por otro modelo durante checkout -> no cancela automáticamente la compra
+        String cid6 = "matrix-6-explore-models";
+        String sid6 = ChatSession.buildId("smak", Channel.WHATSAPP, cid6);
+        ChatSession s6 = new ChatSession(sid6, "smak", Channel.WHATSAPP);
+        s6.setSelectedSku(gamerChair.sku());
+        CheckoutDraft d6 = CheckoutDraft.start(gamerChair, 1, "SMAK-ORD-2006", true);
+        d6.name = "Ana Mejía";
+        s6.setCheckout(d6);
+        s6.setStep(CheckoutStep.ADDRESS);
+        sessionStore.put(sid6, s6);
+
+        when(mockAi.generateReply(any(), any(), any(), any(), any(), any(), any())).thenReturn(
+                new AssistantDecision(
+                        "También tenemos el Escritorio Ejecutivo Nogal a L.3,500 con envío gratis. Si deseas continuar con tu Silla Gamer Smak, compárteme tu dirección.",
+                        CheckoutStep.ADDRESS, gamerChair.sku(), false, false, false, false,
+                        null, MessageIntent.FAQ_QUESTION
+                )
+        );
+        BotReply r6 = engineWithAi.process(new IncomingMessage("smak", Channel.WHATSAPP, cid6, "¿Qué otros escritorios tienen?", null));
+        assertEquals(CheckoutStep.ADDRESS, r6.step());
+        assertNotNull(r6.orderDraft());
+        assertEquals("Ana Mejía", r6.orderDraft().name);
+
+        // Escenario 7: Solicita 5 sillas individuales -> transfiere a mayoreo (HUMAN)
+        String cid7 = "matrix-7-wholesale-5";
+        BotReply r7 = salesEngine.process(new IncomingMessage("smak", Channel.WHATSAPP, cid7, "Quiero comprar 5 sillas gamer", null));
+        assertEquals(CheckoutStep.HUMAN, r7.step());
+        assertTrue(r7.human());
+        assertFalse(r7.text().toLowerCase().contains("asesor humano"));
+
+        // Escenario 8: Solicita 2 sets -> transfiere a mayoreo (HUMAN)
+        String cid8 = "matrix-8-wholesale-2-sets";
+        BotReply r8 = salesEngine.process(new IncomingMessage("smak", Channel.WHATSAPP, cid8, "Quiero 2 set comedor roble", null));
+        assertEquals(CheckoutStep.HUMAN, r8.step());
+        assertTrue(r8.human());
+
+        // Escenario 9: Corrige su teléfono en CONFIRM -> actualiza teléfono y conserva los demás datos
+        String cid9 = "matrix-9-fix-phone";
+        String sid9 = ChatSession.buildId("smak", Channel.WHATSAPP, cid9);
+        ChatSession s9 = new ChatSession(sid9, "smak", Channel.WHATSAPP);
+        s9.setSelectedSku(gamerChair.sku());
+        CheckoutDraft d9 = CheckoutDraft.start(gamerChair, 1, "SMAK-ORD-2009", true);
+        d9.name = "Luis Castillo";
+        d9.recipientName = "Luis Castillo";
+        d9.address = "Colonia Kennedy, bloque 4, casa 12, Tegucigalpa";
+        d9.phone = "9800-1111";
+        d9.selectedColor = "Negro con Rojo";
+        s9.setCheckout(d9);
+        s9.setStep(CheckoutStep.CONFIRM);
+        sessionStore.put(sid9, s9);
+
+        BotReply r9 = salesEngine.process(new IncomingMessage("smak", Channel.WHATSAPP, cid9, "Mi teléfono correcto es 9988-7766", null));
+        assertEquals(CheckoutStep.CONFIRM, r9.step());
+        assertEquals("9988-7766", r9.orderDraft().phone);
+        assertEquals("Luis Castillo", r9.orderDraft().name);
+        assertTrue(r9.text().contains("9988-7766"), r9.text());
+        assertTrue(r9.text().contains("Negro con Rojo"), "El resumen debe mostrar el color elegido: " + r9.text());
+
+        // Escenario 10a: Pregunta algo después del resumen (CONFIRM) -> responde y vuelve a solicitar confirmación sin crear orden
+        when(mockAi.generateReply(any(), any(), any(), any(), any(), any(), any())).thenReturn(
+                new AssistantDecision(
+                        "El envío a Tegucigalpa tarda de 1 a 2 días hábiles y pagas en efectivo al recibir.",
+                        CheckoutStep.CONFIRM, gamerChair.sku(), false, false, false, false,
+                        null, MessageIntent.FAQ_QUESTION
+                )
+        );
+        BotReply r10a = engineWithAi.process(new IncomingMessage("smak", Channel.WHATSAPP, cid9, "¿En cuántos días llega?", null));
+        assertEquals(CheckoutStep.CONFIRM, r10a.step());
+        assertNull(r10a.confirmedOrder(), "Una pregunta en CONFIRM nunca debe crear la orden");
+        assertTrue(r10a.text().contains("1 a 2 días hábiles"), "Debe conservar la respuesta a la pregunta: " + r10a.text());
+        assertTrue(r10a.text().toLowerCase().contains("confirmar"), "Debe recordar confirmar: " + r10a.text());
+
+        // Escenario 10b: Escribe "Confirmar" antes del resumen (en NAME) -> NO crea ninguna orden
+        String cid10b = "matrix-10b-premature-confirm";
+        String sid10b = ChatSession.buildId("smak", Channel.WHATSAPP, cid10b);
+        ChatSession s10b = new ChatSession(sid10b, "smak", Channel.WHATSAPP);
+        s10b.setSelectedSku(gamerChair.sku());
+        s10b.setCheckout(CheckoutDraft.start(gamerChair, 1, "SMAK-ORD-2010", false));
+        s10b.setStep(CheckoutStep.NAME);
+        sessionStore.put(sid10b, s10b);
+
+        when(mockAi.generateReply(any(), any(), any(), any(), any(), any(), any())).thenReturn(
+                new AssistantDecision(
+                        "Orden confirmada.",
+                        CheckoutStep.CONFIRM, gamerChair.sku(), false, false, false, true,
+                        null, MessageIntent.PROVIDE_CHECKOUT_DATA
+                )
+        );
+        BotReply r10b = engineWithAi.process(new IncomingMessage("smak", Channel.WHATSAPP, cid10b, "Confirmar", null));
+        assertEquals(CheckoutStep.NAME, r10b.step(), "Nunca debe confirmar ni saltar pasos si faltan datos");
+        assertNull(r10b.confirmedOrder(), "No debe crear ninguna orden antes del resumen");
+    }
 }

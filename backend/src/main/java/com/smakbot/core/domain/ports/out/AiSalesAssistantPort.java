@@ -22,6 +22,13 @@ public interface AiSalesAssistantPort {
     enum MessageIntent {
         PURCHASE_INTENT,
         PROVIDE_CHECKOUT_DATA,
+        PRICE_OR_NEGOTIATION,
+        SIDE_QUESTION_IN_CHECKOUT,
+        UPDATE_QUANTITY,
+        CHANGE_PRODUCT,
+        CANCEL_CHECKOUT,
+        ORDER_TRACKING,
+        WARRANTY_SUPPORT,
         FAQ_QUESTION,
         COMPLAINT_OR_CLARIFICATION,
         IDENTITY_OR_CHITCHAT,
@@ -53,8 +60,24 @@ public interface AiSalesAssistantPort {
             String customerPhone,
             Boolean requiresInvoice,
             String rtn,
-            String businessName
-    ) {}
+            String businessName,
+            String selectedColor
+    ) {
+        public DraftUpdate(
+                String productSku,
+                Integer quantity,
+                String customerName,
+                String deliveryAddress,
+                Boolean agencyPickup,
+                String customerPhone,
+                Boolean requiresInvoice,
+                String rtn,
+                String businessName
+        ) {
+            this(productSku, quantity, customerName, deliveryAddress, agencyPickup, customerPhone,
+                    requiresInvoice, rtn, businessName, null);
+        }
+    }
 
     record AssistantDecision(
             String replyText,
@@ -94,6 +117,10 @@ public interface AiSalesAssistantPort {
 
         public boolean isNonDataIntent() {
             return messageIntent == MessageIntent.FAQ_QUESTION
+                    || messageIntent == MessageIntent.PRICE_OR_NEGOTIATION
+                    || messageIntent == MessageIntent.SIDE_QUESTION_IN_CHECKOUT
+                    || messageIntent == MessageIntent.ORDER_TRACKING
+                    || messageIntent == MessageIntent.WARRANTY_SUPPORT
                     || messageIntent == MessageIntent.COMPLAINT_OR_CLARIFICATION
                     || messageIntent == MessageIntent.IDENTITY_OR_CHITCHAT
                     || messageIntent == MessageIntent.OUT_OF_SCOPE;

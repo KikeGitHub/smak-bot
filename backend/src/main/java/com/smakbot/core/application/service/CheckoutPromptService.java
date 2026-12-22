@@ -156,7 +156,7 @@ public class CheckoutPromptService {
                     "Resumen y Confirmación",
                     "Resumen antes de confirmar",
                     "Resumen del pedido mostrado antes de los botones Confirmar / Modificar.",
-                    "Resumen de tu pedido listo para confirmar:\n- Producto: {producto} ({cantidad})\n- Total: {total} (Envío gratis)\n- Cliente: {nombre} | Tel: {telefono}{nota_whatsapp}\n- Entrega estimada ({ventana}): {direccion}{factura}\n\nEscribe Confirmar para registrar tu pedido (o dime si necesitas factura con RTN).",
+                    "Resumen de tu pedido listo para confirmar:\n- Producto: {producto} ({cantidad})\n- Total: {total} (Envío gratis)\n- Cliente: {nombre} | Tel: {telefono}{nota_whatsapp}\n- Entrega estimada ({ventana}): {direccion}{factura}\n\nEscribe Confirmar para registrar tu pedido.",
                     List.of("{producto}", "{cantidad}", "{total}", "{nombre}", "{telefono}", "{nota_whatsapp}", "{ventana}", "{direccion}", "{factura}")
             ),
             new PromptSpec(
@@ -275,7 +275,7 @@ public class CheckoutPromptService {
 
     public static String applyVariables(String template, Map<String, String> vars) {
         if (template == null) return "";
-        String result = template;
+        String result = template.replace("\\r\\n", "\n").replace("\\n", "\n");
         if (vars != null) {
             for (Map.Entry<String, String> entry : vars.entrySet()) {
                 result = result.replace("{" + entry.getKey() + "}", entry.getValue() != null ? entry.getValue() : "");

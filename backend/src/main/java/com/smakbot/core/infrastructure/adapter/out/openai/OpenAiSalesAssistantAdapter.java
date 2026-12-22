@@ -347,7 +347,7 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                         "parameters", Map.of(
                                 "type", "object",
                                 "properties", Map.of(
-                                        "section", Map.of("type", "string", "description", "Sección solicitada: venta, pago, tracking, envios, media o garantias_soporte.")
+                                        "section", Map.of("type", "string", "description", "Sección solicitada: cotizacion, venta, pago, tracking, envios, media o garantias_soporte.")
                                 ),
                                 "required", List.of("section"),
                                 "additionalProperties", false
@@ -574,6 +574,7 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                     : "NO");
             checkoutXml.append("  activeDraft: sku=").append(d.productSku)
                     .append(" | product=").append(d.productName)
+                    .append(d.selectedColor != null && !d.selectedColor.isBlank() ? " | color=" + d.selectedColor : "")
                     .append(" | qty=").append(d.quantity).append(d.quantityConfirmed ? " (confirmed)" : " (pending)")
                     .append(" | name=").append(HondurasOrderValidator.isValidFullName(d.name) ? d.name : "PENDING")
                     .append(" | address=").append(HondurasOrderValidator.isValidHondurasAddress(d.address, d.location) ? d.address : "PENDING")
@@ -617,6 +618,7 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
         draftProperties.put("requiresInvoice", Map.of("type", List.of("boolean", "null")));
         draftProperties.put("rtn", nullableString());
         draftProperties.put("businessName", nullableString());
+        draftProperties.put("selectedColor", nullableString());
 
         Map<String, Object> draftSchema = new LinkedHashMap<>();
         draftSchema.put("type", "object");
@@ -627,8 +629,20 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
         Map<String, Object> rootProperties = new LinkedHashMap<>();
         rootProperties.put("messageIntent", Map.of(
                 "type", "string",
-                "enum", List.of("PURCHASE_INTENT", "PROVIDE_CHECKOUT_DATA", "FAQ_QUESTION",
-                        "COMPLAINT_OR_CLARIFICATION", "IDENTITY_OR_CHITCHAT", "OUT_OF_SCOPE")));
+                "enum", List.of(
+                        "PURCHASE_INTENT",
+                        "PROVIDE_CHECKOUT_DATA",
+                        "PRICE_OR_NEGOTIATION",
+                        "SIDE_QUESTION_IN_CHECKOUT",
+                        "UPDATE_QUANTITY",
+                        "CHANGE_PRODUCT",
+                        "CANCEL_CHECKOUT",
+                        "ORDER_TRACKING",
+                        "WARRANTY_SUPPORT",
+                        "FAQ_QUESTION",
+                        "COMPLAINT_OR_CLARIFICATION",
+                        "IDENTITY_OR_CHITCHAT",
+                        "OUT_OF_SCOPE")));
         rootProperties.put("replyText", Map.of("type", "string"));
         rootProperties.put("nextStep", Map.of(
                 "type", "string",
@@ -694,7 +708,8 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                 d.path("customerPhone").isNull() ? null : d.path("customerPhone").asText(null),
                 d.path("requiresInvoice").isNull() ? null : d.path("requiresInvoice").asBoolean(),
                 d.path("rtn").isNull() ? null : d.path("rtn").asText(null),
-                d.path("businessName").isNull() ? null : d.path("businessName").asText(null));
+                d.path("businessName").isNull() ? null : d.path("businessName").asText(null),
+                d.path("selectedColor").isNull() ? null : d.path("selectedColor").asText(null));
 
         return new AssistantDecision(replyText, nextStep, selectedSku, sendPhotos, sendAllPhotos, cancelCheckout,
                 confirmOrderNow, draftUpdate, messageIntent);
@@ -734,11 +749,12 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
             return handleAlternativeModelsQuery(norm, session, catalog, activeProduct);
         }
 
-        // 4. Cancelación durante checkout ("mejor no", "cancelar", "ya no quiero")
-        if (containsAny(norm, "mejor no", "cancelar", "cancela", "ya no quiero", "salir", "olvidalo")) {
+        // 4. Cancelación durante checkout ("mejor no", "cancelar", "ya no quiero", "dejalo asi")
+        if (containsAny(norm, "mejor no", "cancelar", "cancela", "ya no quiero", "ya no lo quiero",
+                "ya no deseo", "dejalo asi", "ya no voy a comprar", "no gracias ya no", "salir", "olvidalo")) {
             return new AssistantDecision(
-                    "Entendido, he cancelado la orden actual. Si deseas consultar cualquier otro modelo o ver nuestro catálogo, dime con confianza.",
-                    CheckoutStep.IDLE, null, false, true, false, null);
+                    "Entendido, cancelamos la orden en curso sin problema. Si más adelante deseas consultar algún mueble o retomar tu pedido, aquí estoy para ayudarte.",
+                    CheckoutStep.IDLE, null, false, false, true, false, null, MessageIntent.CANCEL_CHECKOUT);
         }
 
         // 4b. Consultas de identidad ("Eres una IA?", "Eres un bot?")
@@ -898,7 +914,8 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
                 String reply = "El modelo " + activeProduct.name() + " lo tenemos disponible en color: "
                         + colors + ". Envío gratis por Cargo Expreso y pagas al recibir."
                         + (session.inCheckout() ? resumeSuffix : " ¿Te gustaría ordenarlo?");
-                return new AssistantDecision(reply, stepToKeep, activeProduct.sku(), false, false, false, null);
+                return new AssistantDecision(reply, stepToKeep, activeProduct.sku(), false, false, false, false, null,
+                        MessageIntent.FAQ_QUESTION);
             }
             if (containsAny(norm, "medida", "medidas", "dimension", "dimensiones", "mide", "tamano", "alto", "ancho")) {
                 String dims = activeProduct.dimensions() != null ? activeProduct.dimensions()

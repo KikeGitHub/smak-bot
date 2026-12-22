@@ -36,10 +36,31 @@ public class CheckoutDraft {
     public String addressHint;
     /** Edición en curso desde el resumen: "ASK" mientras el cliente elige qué dato cambiar. */
     public String pendingEdit;
+    /** Variante o color elegido por el cliente para este producto (ej. "Negro/Negro", "Rosa/Blanco"). */
+    public String selectedColor;
+
+    /** Nombre del producto incluyendo variante/color si el cliente eligió uno. */
+    public String effectiveProductLabel() {
+        String base = (productName != null) ? productName : "";
+        if (selectedColor != null && !selectedColor.isBlank()) {
+            return base + " (Color: " + selectedColor.trim() + ")";
+        }
+        return base;
+    }
 
     /** Observación para la guía de Cargo Expreso derivada de los datos del cliente. */
     public String shippingNotes() {
-        return whatsappOnly ? "Solo recibe llamadas por WhatsApp" : null;
+        StringBuilder sb = new StringBuilder();
+        if (selectedColor != null && !selectedColor.isBlank()) {
+            sb.append("Color: ").append(selectedColor.trim());
+        }
+        if (whatsappOnly) {
+            if (!sb.isEmpty()) {
+                sb.append(" · ");
+            }
+            sb.append("Solo recibe llamadas por WhatsApp");
+        }
+        return sb.isEmpty() ? null : sb.toString();
     }
 
     public static CheckoutDraft start(Product product, int quantity, String orderNumber) {
@@ -60,6 +81,10 @@ public class CheckoutDraft {
     }
 
     public void applyProduct(Product product) {
+        if (this.productSku != null && product.sku() != null
+                && !this.productSku.equalsIgnoreCase(product.sku())) {
+            this.selectedColor = null;
+        }
         this.productSku = product.sku();
         this.productName = product.name();
         this.unitPrice = product.salePrice();

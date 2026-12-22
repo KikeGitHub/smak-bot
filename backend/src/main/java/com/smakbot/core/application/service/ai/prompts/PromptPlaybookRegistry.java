@@ -29,6 +29,7 @@ public class PromptPlaybookRegistry {
 
     private static final Logger log = LoggerFactory.getLogger(PromptPlaybookRegistry.class);
 
+    public static final String MODULE_COTIZACION = "cotizacion";
     public static final String MODULE_VENTA = "venta";
     public static final String MODULE_PAGO = "pago";
     public static final String MODULE_TRACKING = "tracking";
@@ -39,6 +40,7 @@ public class PromptPlaybookRegistry {
 
     private static final String CORE_PATH = "prompts/core/persona_y_seguridad.md";
     private static final Map<String, String> MODULE_PATHS = Map.of(
+            MODULE_COTIZACION, "prompts/modules/cotizacion.md",
             MODULE_VENTA, "prompts/modules/venta.md",
             MODULE_PAGO, "prompts/modules/pago.md",
             MODULE_TRACKING, "prompts/modules/tracking.md",
@@ -48,10 +50,16 @@ public class PromptPlaybookRegistry {
     );
 
     private static final Map<String, String> SECTION_ALIASES = Map.ofEntries(
+            Map.entry("cotizacion", MODULE_COTIZACION),
+            Map.entry("cotizaciones", MODULE_COTIZACION),
+            Map.entry("precio", MODULE_COTIZACION),
+            Map.entry("precios", MODULE_COTIZACION),
+            Map.entry("descuento", MODULE_COTIZACION),
+            Map.entry("rebaja", MODULE_COTIZACION),
             Map.entry("venta", MODULE_VENTA),
             Map.entry("ventas", MODULE_VENTA),
             Map.entry("checkout", MODULE_VENTA),
-            Map.entry("mayoreo", MODULE_VENTA),
+            Map.entry("mayoreo", MODULE_COTIZACION),
             Map.entry("pago", MODULE_PAGO),
             Map.entry("pagos", MODULE_PAGO),
             Map.entry("bancos", MODULE_PAGO),
@@ -141,24 +149,34 @@ public class PromptPlaybookRegistry {
 
         if (containsAny(text, "pago", "pagos", "pagar", "transferencia", "banco", "bancos",
                 "bac", "banpais", "atlantida", "ficohsa", "tarjeta", "extrafinanciamiento",
-                "cuotas", "factura", "rtn", "contra entrega", "efectivo", "deposito", "descuento", "rebaja")) {
+                "cuotas", "factura", "rtn", "contra entrega", "efectivo", "deposito")) {
             selected.add(MODULE_PAGO);
         }
 
         if (containsAny(text, "envio", "envios", "entrega", "entregas", "cargo expreso",
                 "forza", "forsa", "dhl", "fedex", "servientrega", "paqueteria",
-                "roatan", "utila", "guanaja", "islas", "sabado", "sabados",
+                "roatan", "utila", "guanaja", "isla", "islas", "sabado", "sabados",
                 "cuanto tarda", "cuando llega", "dias habiles", "agencia", "cobertura")) {
             selected.add(MODULE_ENVIOS);
         }
 
+        boolean isPriceOrQuoteQuery = containsAny(text,
+                "cuanto", "precio", "presio", "cuesta", "vale", "lo menos", "ultimo precio",
+                "a como", "descuento", "rebaja", "cotiz", "mayoreo", "por mayor",
+                "otro modelo", "otros modelos", "catalogo");
+
         boolean inCheckout = session != null
                 && (session.inCheckout() || (session.getStep() != null && session.getStep().isCheckout()));
+
+        if (isPriceOrQuoteQuery) {
+            selected.add(MODULE_COTIZACION);
+        }
+
         if (inCheckout || selected.isEmpty()
-                || containsAny(text, "cuanto", "precio", "cuesta", "vale", "comprar", "quiero",
-                "ordenar", "pedir", "disponible", "stock", "color", "colores", "medida", "medidas",
-                "mayoreo", "por mayor", "silla", "mesa", "escritorio", "hamaca", "mueble", "set",
-                "otro modelo", "otros modelos", "catalogo")) {
+                || containsAny(text, "comprar", "quiero", "kiero", "ordenar", "pedir",
+                "disponible", "stock", "color", "colores", "medida", "medidas",
+                "silla", "mesa", "escritorio", "hamaca", "mueble", "set",
+                "ya no quiero", "dejalo asi", "mejor no")) {
             selected.add(MODULE_VENTA);
         }
 
