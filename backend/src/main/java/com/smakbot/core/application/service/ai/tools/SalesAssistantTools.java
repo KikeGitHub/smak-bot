@@ -82,29 +82,30 @@ public class SalesAssistantTools {
                 PageRequest.of(0, MAX_CATALOG_RESULTS)
         ));
 
-        // Si la consulta SQL directa devolvió menos de 3 productos CON STOCK (ej. "sillas de oficina" solo halló 1 agotada),
-        // complementar siempre con ranking por tokens + sinónimos priorizando productos con stock > 0
-        long inStockCount = matches.stream().filter(p -> p.getStock() > 0).count();
-        if (inStockCount < 3 && (!cleanQuery.isEmpty() || !cleanCategory.isEmpty())) {
+        // Complementar siempre con ranking por tokens + sinónimos cuando haya query o categoría,
+        // priorizando productos con stock > 0 para no omitir modelos disponibles (ej. las 5 sillas de oficina/gamer)
+        if (!cleanQuery.isEmpty() || !cleanCategory.isEmpty()) {
             List<ProductEntity> activeTenantProducts = productRepository.findByTenantIdAndActiveTrue(safeTenant);
             List<ProductEntity> tokenRanked = rankByNormalizedTokens(activeTenantProducts, cleanQuery, cleanCategory);
             Map<String, ProductEntity> merged = new LinkedHashMap<>();
-            // Priorizar primero los que tienen stock > 0
+            // 1. Primero los productos relevantes del ranking con stock > 0 (ya filtrados de sillones/ruedas/bancos si buscaron sillas de oficina)
             for (ProductEntity p : tokenRanked) {
                 if (p.getStock() > 0) merged.putIfAbsent(p.getSku(), p);
             }
+            // 2. Complementar con SQL directo si aplica (respetando exclusión de sillón/ruedas en búsquedas de sillas de oficina)
+            String normQ = normalize(cleanQuery);
+            boolean officeChairQuery = normQ.contains("oficina") || normQ.contains("ejecutiv") || normQ.contains("silla");
             for (ProductEntity p : matches) {
+                if (officeChairQuery && isExcludedFromOfficeChairSearch(normalize(p.getName()), normQ)) {
+                    continue;
+                }
                 if (p.getStock() > 0) merged.putIfAbsent(p.getSku(), p);
-            }
-            for (ProductEntity p : matches) {
-                merged.putIfAbsent(p.getSku(), p);
             }
             for (ProductEntity p : tokenRanked) {
                 merged.putIfAbsent(p.getSku(), p);
             }
             matches = merged.values().stream().limit(MAX_CATALOG_RESULTS).toList();
         } else {
-            // Ordenar para mostrar siempre primero los productos con stock disponible
             matches.sort(Comparator.comparingInt((ProductEntity p) -> p.getStock() > 0 ? 0 : 1)
                     .thenComparingInt(p -> -p.getStock()));
         }
@@ -366,8 +367,8 @@ public class SalesAssistantTools {
                     && !hayKeywords.contains(normCategory)) {
                 continue;
             }
-            // Excluir silla de ruedas cuando buscan sillas de oficina/hogar
-            if (hayName.contains("ruedas") && !normQuery.contains("rueda")) {
+            // Excluir sillones reclinables, bancos/taburetes y sillas de ruedas cuando buscan sillas de oficina/ejecutivas/hogar
+            if (isExcludedFromOfficeChairSearch(hayName, normQuery)) {
                 continue;
             }
 
@@ -402,6 +403,25 @@ public class SalesAssistantTools {
                 .limit(MAX_CATALOG_RESULTS)
                 .map(ScoredProduct::entity)
                 .toList();
+    }
+
+    private boolean isExcludedFromOfficeChairSearch(String normProductName, String normQuery) {
+        if (normProductName == null || normQuery == null) return false;
+        if (normProductName.contains("ruedas") && !normQuery.contains("rueda")) {
+            return true;
+        }
+        boolean asksChairsOrOffice = normQuery.contains("silla") || normQuery.contains("oficina") || normQuery.contains("ejecutiv");
+        if (!asksChairsOrOffice) {
+            return false;
+        }
+        if (normProductName.contains("sillon") && !normQuery.contains("sillon")) {
+            return true;
+        }
+        if ((normProductName.contains("banco") || normProductName.contains("taburete"))
+                && !normQuery.contains("banco") && !normQuery.contains("taburete") && !normQuery.contains("tolix")) {
+            return true;
+        }
+        return false;
     }
 
     private List<String> resolveTopicTerms(String normTopic) {

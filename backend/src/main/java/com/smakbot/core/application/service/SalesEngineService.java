@@ -53,7 +53,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
     private static final Logger log = LoggerFactory.getLogger(SalesEngineService.class);
 
     private static final Set<String> RESET_COMMANDS = Set.of(
-            "reiniciar", "reset", "menu", "inicio", "empezar de nuevo", "volver a empezar", "reinicio"
+            "reiniciar", "reinicia", "renicia", "reniciar", "reset", "menu", "inicio", "empezar de nuevo", "volver a empezar", "reinicio"
     );
 
     private static final Pattern ORDER_OR_TRACKING_CODE = Pattern.compile(
@@ -984,11 +984,15 @@ public class SalesEngineService implements ProcessMessageUseCase {
         if (normText == null || normText.isBlank()) return false;
         boolean mentionsPhoto = containsAny(normText, "foto", "fotos", "imagen", "imagenes", "verlas", "verlos", "muestrame", "ensename");
         if (!mentionsPhoto) return false;
+        // Si menciona un modelo único específico (ej. "foto de la silla wynn gris"), NO es consulta multi-producto
+        boolean namesSpecificModel = containsAny(normText, "wynn", "miles", "gamer", "nobby", "ezri", "tolix", "nido", "diablo");
+        if (namesSpecificModel) return false;
+        // Cualquier solicitud de foto(s) sobre una familia en plural o catálogo disponible ("mandame foto de las sillas que tienes disponibles", "fotos de todas las sillas", etc.)
         return containsAny(normText,
-                "todas las sillas", "todos los modelos", "todas las opciones", "todas las que tengas",
-                "las sillas que tengas", "otras sillas", "otros modelos", "demas sillas",
-                "todas las mesas", "todos los grifos", "todos los bancos", "todas las opciones",
-                "fotos de las sillas", "fotos de otras", "fotos de otros", "fotos de todas", "fotos de todos");
+                "sillas", "mesas", "grifos", "bancos", "escritorios", "estanterias",
+                "todos los modelos", "otros modelos", "todas las opciones", "todas las que",
+                "las que tengas", "las que tienes", "que tienes disponibles", "que tengas disponibles",
+                "fotos de todas", "fotos de todos", "foto de todas", "foto de todos");
     }
 
     private List<Product> findInStockProductsForMultiPhotoQuery(String normText, List<Product> catalog, Product selectedProduct) {
@@ -1004,14 +1008,18 @@ public class SalesEngineService implements ProcessMessageUseCase {
         List<Product> result = new ArrayList<>();
         for (Product p : catalog) {
             if (!p.active() || !p.inStock() || p.images() == null || p.images().isEmpty()) continue;
+            String nameNorm = normalizeCommand(p.name());
             String hay = normalizeCommand(p.name() + " " + p.category() + " " + String.join(" ", p.keywords()));
             if (targetFamily != null) {
-                if ("silla".equals(targetFamily) && hay.contains("ruedas") && !normText.contains("rueda")) {
+                if ("silla".equals(targetFamily)) {
+                    if (nameNorm.contains("ruedas") && !normText.contains("rueda")) continue;
+                    if (nameNorm.contains("sillon") && !normText.contains("sillon")) continue;
+                    if ((nameNorm.contains("banco") || nameNorm.contains("taburete")) && !normText.contains("banco")) continue;
+                    if (!nameNorm.contains("silla")) continue;
+                } else if (!hay.contains(targetFamily)) {
                     continue;
                 }
-                if (hay.contains(targetFamily)) {
-                    result.add(p);
-                }
+                result.add(p);
             } else if (selectedProduct != null && selectedProduct.category() != null
                     && selectedProduct.category().equalsIgnoreCase(p.category())) {
                 result.add(p);
