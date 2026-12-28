@@ -378,9 +378,27 @@ public class SalesEngineService implements ProcessMessageUseCase {
             int candidateQty = (decision.draftUpdate() != null && decision.draftUpdate().quantity() != null)
                     ? decision.draftUpdate().quantity()
                     : (session.getCheckout() != null ? session.getCheckout().quantity : 1);
-            int handoverLimit = HondurasDeliveryPolicy.humanHandoverThreshold(selectedProduct, catalog);
+            Product freshSelected = selectedProduct != null
+                    ? resolveFreshProductFromDb(tenantId, selectedProduct.sku(), selectedProduct)
+                    : null;
+            int handoverLimit = HondurasDeliveryPolicy.humanHandoverThreshold(freshSelected != null ? freshSelected : selectedProduct, catalog);
 
-            if (!isExplicitHuman && selectedProduct != null && candidateQty < handoverLimit) {
+            if (!isExplicitHuman && freshSelected != null && (freshSelected.stock() <= 0 || candidateQty > freshSelected.stock())) {
+                // Validar stock real ANTES de escalar a mayoreo
+                if (freshSelected.stock() <= 0) {
+                    nextStep = CheckoutStep.IDLE;
+                    session.setCheckout(null);
+                    session.setStep(CheckoutStep.IDLE);
+                    replyText = "El modelo " + freshSelected.name() + " se encuentra temporalmente agotado. ¿Te gustaría que te muestre otro modelo similar disponible?";
+                } else {
+                    nextStep = prevStep.isCheckout() ? prevStep : CheckoutStep.IDLE;
+                    session.setStep(nextStep);
+                    replyText = "De momento no contamos con " + candidateQty + " unidades en stock; solo nos quedan " + freshSelected.stock()
+                            + (freshSelected.stock() == 1 ? " unidad disponible" : " unidades disponibles")
+                            + " de " + freshSelected.name() + ". ¿Te gustaría apartar "
+                            + (freshSelected.stock() == 1 ? "esa unidad?" : "las " + freshSelected.stock() + " disponibles?");
+                }
+            } else if (!isExplicitHuman && selectedProduct != null && candidateQty < handoverLimit) {
                 // No trasladar: precio fijo primero y luego política (1 a 4 piezas individuales o 1 SET)
                 nextStep = prevStep.isCheckout() ? prevStep : CheckoutStep.NAME;
                 session.setStep(nextStep);
@@ -696,8 +714,24 @@ public class SalesEngineService implements ProcessMessageUseCase {
         if (selectedProduct != null && isMultiUnitPriceQuery(normText, rawText)) {
             Integer quotedQty = parseQuantityFromText(rawText);
             if (quotedQty != null && quotedQty >= 2) {
+                Product freshQuoted = resolveFreshProductFromDb(tenantId, selectedProduct.sku(), selectedProduct);
+                if (freshQuoted != null) {
+                    selectedProduct = freshQuoted;
+                }
                 int handoverLimit = HondurasDeliveryPolicy.humanHandoverThreshold(selectedProduct, catalog);
-                if (quotedQty >= handoverLimit) {
+                if (selectedProduct.stock() <= 0) {
+                    session.setCheckout(null);
+                    session.setStep(CheckoutStep.IDLE);
+                    nextStep = CheckoutStep.IDLE;
+                    replyText = "El modelo " + selectedProduct.name() + " se encuentra temporalmente agotado. ¿Te gustaría que te muestre otro modelo similar disponible?";
+                } else if (quotedQty > selectedProduct.stock()) {
+                    nextStep = prevStep.isCheckout() ? prevStep : CheckoutStep.IDLE;
+                    session.setStep(nextStep);
+                    replyText = "De momento no contamos con " + quotedQty + " unidades en stock; solo nos quedan " + selectedProduct.stock()
+                            + (selectedProduct.stock() == 1 ? " unidad disponible" : " unidades disponibles")
+                            + " de " + selectedProduct.name() + ". ¿Te gustaría apartar "
+                            + (selectedProduct.stock() == 1 ? "esa unidad?" : "las " + selectedProduct.stock() + " disponibles?");
+                } else if (quotedQty >= handoverLimit) {
                     session.setSelectedSku(selectedProduct.sku());
                     session.setCheckout(null);
                     session.handoverToHuman();
@@ -2315,7 +2349,16 @@ public class SalesEngineService implements ProcessMessageUseCase {
         }
         prod = freshProd;
 
-        // 2. Validar regla de especialista de mayoreo (SET >= 2, individuales >= 5)
+        // 2. Validar stock suficiente ANTES de escalar a mayoreo (nunca aceptar 3 si solo hay 2 en stock)
+        if (qty > prod.stock()) {
+            String lowStockMsg = "De momento no contamos con " + qty + " unidades en stock; solo nos quedan " + prod.stock()
+                    + (prod.stock() == 1 ? " unidad disponible" : " unidades disponibles")
+                    + " de " + prod.name() + ". ¿Te gustaría apartar "
+                    + (prod.stock() == 1 ? "esa unidad?" : "las " + prod.stock() + " disponibles?");
+            return Optional.of(BotReply.text(lowStockMsg).product(prod).orderDraft(session.getCheckout()).build(prevStep));
+        }
+
+        // 3. Validar regla de especialista de mayoreo (SET >= 2, individuales >= 5) solo si hay stock suficiente
         int handoverLimit = HondurasDeliveryPolicy.humanHandoverThreshold(prod, catalog);
         if (qty >= handoverLimit) {
             session.setCheckout(null);
@@ -2325,13 +2368,6 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     Map.of("cantidad", qtyLbl, "producto", prod.name()),
                     HondurasDeliveryPolicy.buildHumanHandoverForQuantityReply(prod, qty));
             return Optional.of(BotReply.text(handoverMsg).product(prod).human(true).build(CheckoutStep.HUMAN));
-        }
-
-        if (qty > prod.stock()) {
-            String lowStockMsg = "De momento solo nos quedan " + prod.stock()
-                    + (prod.stock() == 1 ? " unidad disponible" : " unidades disponibles")
-                    + " de " + prod.name() + ". ¿Te apartamos esa cantidad?";
-            return Optional.of(BotReply.text(lowStockMsg).product(prod).orderDraft(session.getCheckout()).build(prevStep));
         }
 
         // 3. Crear o actualizar borrador SIN PERDER ningún dato previo (nombre, dirección, teléfono, whatsappOnly)

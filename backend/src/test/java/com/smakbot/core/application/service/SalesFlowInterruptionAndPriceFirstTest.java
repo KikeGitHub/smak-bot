@@ -364,4 +364,57 @@ class SalesFlowInterruptionAndPriceFirstTest {
         assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidFullName("de madera"));
         assertTrue(com.smakbot.core.application.engine.HondurasOrderValidator.isValidFullName("Carlos Mendoza"));
     }
+
+    @Test
+    @DisplayName("Si el producto (incluso Kit/Set) solo tiene stock 2 y el cliente pide 'quiero 3', avisa stock insuficiente antes de escalar a mayoreo")
+    void testInsufficientStockCheckedBeforeWholesaleHandover() {
+        Product kitBancos = new Product(
+                UUID.randomUUID(),
+                "smak",
+                "SKM-972-NE-4",
+                "Kit de 4 Bancos Taburete Tolix con Respaldo Smak - Negro",
+                "Kit de 4 bancos",
+                new BigDecimal("4800"),
+                new BigDecimal("3990"),
+                2,
+                "100x40x40 cm",
+                "150 kg",
+                "Negro",
+                "Sillas y Bancos",
+                List.of("kit", "bancos", "taburete", "tolix"),
+                List.of("https://example.com/kit.jpg"),
+                true
+        );
+
+        TenantRepositoryPort tenantRepo = mock(TenantRepositoryPort.class);
+        ProductRepositoryPort productRepo = mock(ProductRepositoryPort.class);
+        OrderRepositoryPort orderRepo = mock(OrderRepositoryPort.class);
+        SpringDataBotRuleRepository botRuleRepo = mock(SpringDataBotRuleRepository.class);
+        Map<String, ChatSession> localStore = new ConcurrentHashMap<>();
+        ChatSessionRepositoryPort localSessionRepo = new ChatSessionRepositoryPort() {
+            @Override public Optional<ChatSession> findById(String id) { return Optional.ofNullable(localStore.get(id)); }
+            @Override public ChatSession save(ChatSession s) { localStore.put(s.getId(), s); return s; }
+            @Override public void deleteById(String id) { localStore.remove(id); }
+        };
+        when(tenantRepo.findById("smak")).thenReturn(Optional.of(new Tenant("smak", "SMAK Muebles", "Honduras", "HNL", "+504 3306-2631", true)));
+        when(productRepo.findActiveByTenant("smak")).thenReturn(List.of(kitBancos));
+        when(productRepo.findFreshBySku("smak", "SKM-972-NE-4")).thenReturn(Optional.of(kitBancos));
+        when(botRuleRepo.findByTenantIdOrderByCreatedAtAsc("smak")).thenReturn(List.of());
+
+        SalesEngineService localEngine = new SalesEngineService(
+                tenantRepo, productRepo, orderRepo, localSessionRepo, mock(AiSalesAssistantPort.class),
+                botRuleRepo, null, null, new CheckoutPromptService(null)
+        );
+
+        String sid = "smak:WHATSAPP:test-stock-kit";
+        ChatSession s = new ChatSession(sid, "smak", Channel.WHATSAPP);
+        s.setSelectedSku(kitBancos.sku());
+        s.setStep(CheckoutStep.IDLE);
+        localStore.put(sid, s);
+
+        BotReply reply = localEngine.process(new IncomingMessage("smak", Channel.WHATSAPP, "test-stock-kit", "quiero 3", null, null));
+        assertNotEquals(CheckoutStep.HUMAN, reply.step(), "NO debe escalar a mayoreo si no hay stock suficiente: " + reply.text());
+        assertTrue(reply.text().contains("2 unidades disponibles"), "Debe avisar que solo quedan 2 unidades disponibles: " + reply.text());
+        assertFalse(reply.text().toLowerCase().contains("mayoreo"), "No debe mencionar especialista de mayoreo: " + reply.text());
+    }
 }
