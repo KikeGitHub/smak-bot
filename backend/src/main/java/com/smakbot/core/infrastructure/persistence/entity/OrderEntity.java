@@ -6,9 +6,12 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Entity
@@ -104,6 +107,28 @@ public class OrderEntity {
     @Column(name = "shipping_notes", columnDefinition = "TEXT")
     private String shippingNotes;
 
+    @Column(name = "scheduled_delivery_date")
+    private LocalDate scheduledDeliveryDate;
+
+    @Column(name = "scheduled_delivery_slot", length = 60)
+    private String scheduledDeliverySlot;
+
+    @Column(name = "shipping_cost", nullable = false, precision = 12, scale = 2)
+    private BigDecimal shippingCost = BigDecimal.ZERO;
+
+    @Column(name = "deposit_amount", nullable = false, precision = 12, scale = 2)
+    private BigDecimal depositAmount = BigDecimal.ZERO;
+
+    @Column(name = "custom_message", columnDefinition = "TEXT")
+    private String customMessage;
+
+    @Column(name = "reference_image_url", columnDefinition = "TEXT")
+    private String referenceImageUrl;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "custom_attributes", columnDefinition = "jsonb")
+    private Map<String, Object> customAttributes = new LinkedHashMap<>();
+
     @Column(name = "created_at")
     private OffsetDateTime createdAt;
 
@@ -179,6 +204,22 @@ public class OrderEntity {
     public void setCancelledAt(OffsetDateTime cancelledAt) { this.cancelledAt = cancelledAt; }
     public List<OrderAuditEvent> getAuditHistory() { return auditHistory; }
     public void setAuditHistory(List<OrderAuditEvent> auditHistory) { this.auditHistory = auditHistory; }
+    public LocalDate getScheduledDeliveryDate() { return scheduledDeliveryDate; }
+    public void setScheduledDeliveryDate(LocalDate scheduledDeliveryDate) { this.scheduledDeliveryDate = scheduledDeliveryDate; }
+    public String getScheduledDeliverySlot() { return scheduledDeliverySlot; }
+    public void setScheduledDeliverySlot(String scheduledDeliverySlot) { this.scheduledDeliverySlot = scheduledDeliverySlot; }
+    public BigDecimal getShippingCost() { return shippingCost; }
+    public void setShippingCost(BigDecimal shippingCost) { this.shippingCost = shippingCost != null ? shippingCost : BigDecimal.ZERO; }
+    public BigDecimal getDepositAmount() { return depositAmount; }
+    public void setDepositAmount(BigDecimal depositAmount) { this.depositAmount = depositAmount != null ? depositAmount : BigDecimal.ZERO; }
+    public String getCustomMessage() { return customMessage; }
+    public void setCustomMessage(String customMessage) { this.customMessage = customMessage; }
+    public String getReferenceImageUrl() { return referenceImageUrl; }
+    public void setReferenceImageUrl(String referenceImageUrl) { this.referenceImageUrl = referenceImageUrl; }
+    public Map<String, Object> getCustomAttributes() { return customAttributes; }
+    public void setCustomAttributes(Map<String, Object> customAttributes) {
+        this.customAttributes = customAttributes != null ? new LinkedHashMap<>(customAttributes) : new LinkedHashMap<>();
+    }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
     public OffsetDateTime getUpdatedAt() { return updatedAt; }

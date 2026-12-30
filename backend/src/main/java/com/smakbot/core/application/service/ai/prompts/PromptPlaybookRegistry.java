@@ -1,6 +1,7 @@
 package com.smakbot.core.application.service.ai.prompts;
 
 import com.smakbot.core.domain.model.ChatSession;
+import com.smakbot.core.domain.model.Tenant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ClassPathResource;
@@ -86,6 +87,8 @@ public class PromptPlaybookRegistry {
 
     private final String corePrompt;
     private final Map<String, String> modules;
+    private final String bakeryCorePrompt;
+    private final Map<String, String> bakeryModules;
 
     public PromptPlaybookRegistry() {
         this.corePrompt = loadClasspathText(CORE_PATH);
@@ -94,10 +97,24 @@ public class PromptPlaybookRegistry {
             loaded.put(entry.getKey(), loadClasspathText(entry.getValue()));
         }
         this.modules = Collections.unmodifiableMap(loaded);
-        log.info("PromptPlaybookRegistry inicializado con core + {} módulos .md", this.modules.size());
+
+        this.bakeryCorePrompt = loadClasspathText("prompts/verticals/bakery_mx/core.md");
+        Map<String, String> loadedBakery = new LinkedHashMap<>();
+        loadedBakery.put(MODULE_COTIZACION, loadClasspathText("prompts/verticals/bakery_mx/modules/cotizacion.md"));
+        loadedBakery.put(MODULE_VENTA, loadClasspathText("prompts/verticals/bakery_mx/modules/venta.md"));
+        loadedBakery.put(MODULE_ENVIOS, loadClasspathText("prompts/verticals/bakery_mx/modules/envios.md"));
+        this.bakeryModules = Collections.unmodifiableMap(loadedBakery);
+        log.info("PromptPlaybookRegistry inicializado con core + {} módulos .md (y vertical bakery_mx)", this.modules.size());
     }
 
     public String getCorePrompt() {
+        return corePrompt;
+    }
+
+    public String getCorePromptForTenant(Tenant tenant) {
+        if (tenant != null && tenant.isBakeryScheduled() && !bakeryCorePrompt.isBlank()) {
+            return bakeryCorePrompt;
+        }
         return corePrompt;
     }
 
@@ -188,13 +205,22 @@ public class PromptPlaybookRegistry {
     }
 
     public String renderActivePlaybooks(ChatSession session, String normText) {
+        return renderActivePlaybooksForTenant(null, session, normText);
+    }
+
+    public String renderActivePlaybooksForTenant(Tenant tenant, ChatSession session, String normText) {
+        boolean isBakery = tenant != null && tenant.isBakeryScheduled();
+        Map<String, String> sourceMap = isBakery ? bakeryModules : modules;
         List<String> selected = selectModuleNamesForTurn(session, normText);
+        if (isBakery && selected.isEmpty() && normText != null && !normText.isBlank()) {
+            selected = List.of(MODULE_COTIZACION, MODULE_VENTA);
+        }
         if (selected.isEmpty()) {
             return "";
         }
         StringBuilder sb = new StringBuilder();
         for (String name : selected) {
-            String content = modules.get(name);
+            String content = sourceMap.getOrDefault(name, isBakery ? "" : modules.get(name));
             if (content != null && !content.isBlank()) {
                 sb.append("<playbook section=\"").append(name).append("\">\n")
                         .append(content.trim()).append("\n")

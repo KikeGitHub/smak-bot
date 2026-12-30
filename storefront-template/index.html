@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tienda Oficial — Pedidos en Línea</title>
+  <meta name="description" content="Catálogo oficial, pedidos personalizados, entregas programadas y atención inmediata por WhatsApp.">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="#inicio" class="brand" id="brandName">Cargando tienda...</a>
+      <nav class="nav">
+        <a href="#catalogo">Catálogo</a>
+        <a href="#personalizados">Personalizados</a>
+        <a href="#entregas">Entregas</a>
+        <a href="#nosotros">Nosotros</a>
+        <a href="#faq">Preguntas</a>
+        <a href="#contacto">Contacto</a>
+      </nav>
+      <a class="btn btn-wa" id="headerWaBtn" target="_blank" rel="noopener">WhatsApp</a>
+    </div>
+  </header>
+
+  <main>
+    <section id="inicio" class="hero">
+      <div class="container hero-grid">
+        <div>
+          <span class="badge" id="heroBadge">Pedidos en línea</span>
+          <h1 id="heroTitle">Catálogo oficial y pedidos personalizados</h1>
+          <p id="heroSubtitle">Elige tu producto favorito, cotiza tu envío por zona y aparta tu fecha en minutos desde nuestro asistente inteligente.</p>
+          <div class="hero-actions">
+            <a href="#catalogo" class="btn btn-primary">Ver Catálogo</a>
+            <button type="button" class="btn btn-secondary" id="openChatHero">Cotizar en el Chat</button>
+          </div>
+        </div>
+        <div class="hero-card">
+          <h3>Información rápida</h3>
+          <ul id="heroHighlights">
+            <li>Precios transparentes y actualizados en tiempo real.</li>
+            <li>Entrega programada por zona o recolección en sucursal.</li>
+            <li>Confirmación directa por WhatsApp.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="catalogo" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Catálogo por categorías</h2>
+          <div class="catalog-tools">
+            <input type="search" id="searchInput" placeholder="Buscar producto, sabor o estilo..." aria-label="Buscar producto">
+            <div class="chips" id="categoryChips"></div>
+          </div>
+        </div>
+        <div class="product-grid" id="productGrid"></div>
+      </div>
+    </section>
+
+    <section id="personalizados" class="section section-alt">
+      <div class="container split-grid">
+        <div>
+          <h2>Pedidos Personalizados</h2>
+          <p>¿Buscas un diseño especial, dedicatoria o número específico de porciones? Inicia una conversación en nuestro asistente para compartir fecha, horario, sabores y foto de referencia.</p>
+          <button type="button" class="btn btn-primary" id="openCustomOrderBtn">Cotizar Pedido Personalizado</button>
+        </div>
+        <div class="info-box">
+          <h4>¿Qué datos te pediremos?</h4>
+          <ol>
+            <li>Producto, sabor, relleno y número de porciones.</li>
+            <li>Fecha y rango de horario de entrega.</li>
+            <li>Colonia / Código Postal (o recolección en sucursal).</li>
+            <li>Confirmación de anticipo vía WhatsApp.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section id="entregas" class="section">
+      <div class="container">
+        <h2>Zonas y Costos de Entrega</h2>
+        <p id="deliverySummary">Consulta nuestras zonas activas de reparto y recolección en sucursal.</p>
+        <div class="zones-grid" id="zonesGrid"></div>
+      </div>
+    </section>
+
+    <section id="nosotros" class="section section-alt">
+      <div class="container">
+        <h2>Nosotros</h2>
+        <p id="aboutText">Elaboramos cada pedido bajo estrictos estándares de calidad y frescura, acompañándote desde la cotización hasta la entrega puntual.</p>
+      </div>
+    </section>
+
+    <section id="faq" class="section">
+      <div class="container">
+        <h2>Preguntas Frecuentes</h2>
+        <div class="faq-list">
+          <details open>
+            <summary>¿Con cuánta anticipación debo hacer mi pedido?</summary>
+            <p id="faqLeadTime">Recomendamos apartar con al menos 24 a 48 horas de anticipación según personalización y disponibilidad diaria.</p>
+          </details>
+          <details>
+            <summary>¿Cómo aparto mi fecha de entrega?</summary>
+            <p id="faqDeposit">Al confirmar tu pedido en el chat recibirás tu número de orden y un enlace directo a WhatsApp para confirmar tu anticipo.</p>
+          </details>
+          <details>
+            <summary>¿Puedo recoger mi pedido en sucursal sin costo de envío?</summary>
+            <p>Sí, puedes seleccionar recolección en sucursal sin costo adicional dentro del horario acordado.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section id="contacto" class="section section-alt">
+      <div class="container contact-box">
+        <div>
+          <h2>Contacto Directo</h2>
+          <p>¿Tienes dudas antes de ordenar? Escríbenos directo por WhatsApp o abre el asistente virtual.</p>
+          <p><strong id="contactPhone"></strong></p>
+        </div>
+        <a class="btn btn-wa" id="footerWaBtn" target="_blank" rel="noopener">Escribir por WhatsApp</a>
+      </div>
+    </section>
+
+    <section id="privacidad" class="section privacy-section">
+      <div class="container">
+        <h3>Aviso de Privacidad (LFPDPPP — México)</h3>
+        <p id="privacyText">
+          En cumplimiento con la Ley Federal de Protección de Datos Personales en Posesión de los Particulares (LFPDPPP),
+          <strong id="privacyBusinessName">este comercio</strong> es responsable del tratamiento de los datos personales que nos proporciones
+          (nombre, teléfono, dirección de entrega y detalles del pedido), los cuales serán utilizados exclusivamente para cotizar,
+          elaborar, programar y entregar tus pedidos, así como brindarte seguimiento comercial. Puedes ejercer tus derechos ARCO
+          (Acceso, Rectificación, Cancelación y Oposición) escribiendo directamente a nuestro canal oficial de WhatsApp.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <!-- Banner de consentimiento para analítica (GA4 / Meta Pixel) -->
+  <div class="consent-banner hidden" id="consentBanner">
+    <p>Usamos cookies analíticas (GA4 / Meta Pixel) para mejorar tu experiencia y medir nuestras campañas.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn btn-primary" id="acceptConsentBtn">Aceptar</button>
+      <button type="button" class="btn btn-secondary" id="declineConsentBtn">Solo esenciales</button>
+    </div>
+  </div>
+
+  <!-- Widget de Chat Embebido conectado a /api/v1/chat/message -->
+  <button type="button" class="chat-fab" id="chatFab" aria-label="Abrir chat de ventas">Chat</button>
+  <aside class="chat-drawer hidden" id="chatDrawer" aria-label="Asistente de ventas">
+    <div class="chat-header">
+      <div>
+        <strong id="chatTitle">Asistente en línea</strong>
+        <small id="chatSubtitle">Respuestas en segundos</small>
+      </div>
+      <button type="button" class="chat-close" id="chatClose" aria-label="Cerrar">×</button>
+    </div>
+    <div class="chat-messages" id="chatMessages"></div>
+    <form class="chat-form" id="chatForm">
+      <input type="text" id="chatInput" placeholder="Escribe tu consulta o pedido..." autocomplete="off" required>
+      <button type="submit" class="btn btn-primary">Enviar</button>
+    </form>
+  </aside>
+
+  <script>
+    window.STOREFRONT_CONFIG = window.STOREFRONT_CONFIG || {
+      apiBaseUrl: 'http://5.161.82.24:8090',
+      tenantId: new URLSearchParams(window.location.search).get('tenant') || 'pasteleria-cdmx'
+    };
+  </script>
+  <script src="./app.js"></script>
+</body>
+</html>

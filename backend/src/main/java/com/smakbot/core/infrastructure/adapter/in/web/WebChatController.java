@@ -14,6 +14,8 @@ import com.smakbot.core.infrastructure.adapter.in.web.dto.ChatMessageRequest;
 import com.smakbot.core.infrastructure.adapter.in.web.dto.ChatMessageResponse;
 import com.smakbot.core.infrastructure.adapter.in.web.dto.OrderTrackingResponse;
 import com.smakbot.core.infrastructure.adapter.in.web.dto.ResetSessionRequest;
+import com.smakbot.core.infrastructure.persistence.entity.MarketingAttributionEntity;
+import com.smakbot.core.infrastructure.persistence.repository.SpringDataMarketingAttributionRepository;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -58,6 +60,12 @@ public class WebChatController {
     private final ManageOrderUseCase manageOrderUseCase;
     private final ChatSessionRepositoryPort sessionRepositoryPort;
     private final Executor streamExecutor;
+    private SpringDataMarketingAttributionRepository attributionRepository;
+
+    @Autowired(required = false)
+    public void setAttributionRepository(SpringDataMarketingAttributionRepository attributionRepository) {
+        this.attributionRepository = attributionRepository;
+    }
 
     public WebChatController(ProcessMessageUseCase processMessageUseCase,
                              ManageOrderUseCase manageOrderUseCase,
@@ -133,6 +141,8 @@ public class WebChatController {
                 clientIp
         );
 
+        saveAttributionIfPresent(effectiveTenantId, effectiveSessionId, request.getAttribution());
+
         BotReply reply = processMessageUseCase.process(incoming);
 
         ChatMessageResponse response = mapToResponse(reply);
@@ -183,6 +193,8 @@ public class WebChatController {
                 location,
                 clientIp
         );
+
+        saveAttributionIfPresent(effectiveTenantId, effectiveSessionId, request.getAttribution());
 
         SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT_MS);
         AtomicBoolean closed = new AtomicBoolean(false);
@@ -335,6 +347,40 @@ public class WebChatController {
         dto.setCancelledAt(order.cancelledAt() != null ? order.cancelledAt().toInstant() : null);
         dto.setCreatedAt(order.createdAt() != null ? order.createdAt().toInstant() : null);
         return dto;
+    }
+
+    private void saveAttributionIfPresent(String tenantId, String sessionId, ChatMessageRequest.AttributionPayload attr) {
+        if (attributionRepository == null || attr == null || tenantId == null || sessionId == null) {
+            return;
+        }
+        boolean hasAny = (attr.getUtmSource() != null && !attr.getUtmSource().isBlank())
+                || (attr.getUtmCampaign() != null && !attr.getUtmCampaign().isBlank())
+                || (attr.getFbclid() != null && !attr.getFbclid().isBlank())
+                || (attr.getGclid() != null && !attr.getGclid().isBlank())
+                || (attr.getLandingPage() != null && !attr.getLandingPage().isBlank());
+        if (!hasAny) {
+            return;
+        }
+        try {
+            if (attributionRepository.findTopByTenantIdAndSessionIdOrderByCreatedAtDesc(tenantId, sessionId).isPresent()) {
+                return;
+            }
+            MarketingAttributionEntity e = new MarketingAttributionEntity();
+            e.setTenantId(tenantId);
+            e.setSessionId(sessionId);
+            e.setUtmSource(attr.getUtmSource());
+            e.setUtmMedium(attr.getUtmMedium());
+            e.setUtmCampaign(attr.getUtmCampaign());
+            e.setUtmContent(attr.getUtmContent());
+            e.setUtmTerm(attr.getUtmTerm());
+            e.setLandingPage(attr.getLandingPage());
+            e.setReferrer(attr.getReferrer());
+            e.setFbclid(attr.getFbclid());
+            e.setGclid(attr.getGclid());
+            attributionRepository.save(e);
+        } catch (Exception ex) {
+            log.debug("No se pudo registrar atribución UTM para sesión {}: {}", sessionId, ex.getMessage());
+        }
     }
 
     private String extractClientIp(HttpServletRequest req) {

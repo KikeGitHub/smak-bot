@@ -57,8 +57,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/login").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/auth/me").permitAll()
                         .requestMatchers("/api/v1/auth/**").authenticated()
-                        // Widget público y webhook de WhatsApp Meta
+                        // Widget público, storefront público (Cloudflare Pages) y webhook de WhatsApp Meta
                         .requestMatchers("/api/v1/chat/**").permitAll()
+                        .requestMatchers("/api/v1/public/**").permitAll()
                         .requestMatchers("/api/v1/whatsapp/**").permitAll()
                         // Imágenes: lectura pública para WhatsApp/Web, subida protegida por JWT
                         .requestMatchers(HttpMethod.GET, "/api/v1/images/file/**").permitAll()
@@ -102,6 +103,7 @@ public class SecurityConfig {
         publicConfig.setExposedHeaders(List.of("X-Session-ID"));
         publicConfig.setAllowCredentials(false);
         source.registerCorsConfiguration("/api/v1/chat/**", publicConfig);
+        source.registerCorsConfiguration("/api/v1/public/**", publicConfig);
         source.registerCorsConfiguration("/api/v1/images/file/**", publicConfig);
 
         // 2. Panel administrativo y Auth: respeta ADMIN_ORIGINS configurado (o * si explícitamente se indica)

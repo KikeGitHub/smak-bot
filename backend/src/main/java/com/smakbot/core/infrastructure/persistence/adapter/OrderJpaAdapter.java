@@ -57,6 +57,13 @@ public class OrderJpaAdapter implements OrderRepositoryPort {
         entity.setAuditHistory(o.auditHistory() != null ? new ArrayList<>(o.auditHistory()) : new ArrayList<>());
         entity.setWhatsappOnly(o.whatsappOnly());
         entity.setShippingNotes(o.shippingNotes());
+        entity.setScheduledDeliveryDate(o.scheduledDeliveryDate());
+        entity.setScheduledDeliverySlot(o.scheduledDeliverySlot());
+        entity.setShippingCost(o.shippingCost());
+        entity.setDepositAmount(o.depositAmount());
+        entity.setCustomMessage(o.customMessage());
+        entity.setReferenceImageUrl(o.referenceImageUrl());
+        entity.setCustomAttributes(o.customAttributes());
 
         OrderEntity saved = repo.save(entity);
         return toDomain(saved);
@@ -98,6 +105,12 @@ public class OrderJpaAdapter implements OrderRepositoryPort {
     }
 
     @Override
+    public long countActiveByScheduledDate(String tenantId, java.time.LocalDate date) {
+        if (tenantId == null || date == null) return 0L;
+        return repo.countActiveByTenantIdAndScheduledDate(tenantId, date);
+    }
+
+    @Override
     public boolean existsByOrderNumber(String orderNumber) {
         return repo.existsByOrderNumber(orderNumber);
     }
@@ -119,7 +132,10 @@ public class OrderJpaAdapter implements OrderRepositoryPort {
                 e.getSourceChannel(), e.getSourceSessionId(), e.getClientIp(),
                 e.getCancellationReason(), e.getCancelledBy(), e.getCancelledAt(),
                 e.getAuditHistory() != null ? List.copyOf(e.getAuditHistory()) : List.of(),
-                e.isWhatsappOnly(), e.getShippingNotes()
+                e.isWhatsappOnly(), e.getShippingNotes(),
+                e.getScheduledDeliveryDate(), e.getScheduledDeliverySlot(),
+                e.getShippingCost(), e.getDepositAmount(),
+                e.getCustomMessage(), e.getReferenceImageUrl(), e.getCustomAttributes()
         );
     }
 }

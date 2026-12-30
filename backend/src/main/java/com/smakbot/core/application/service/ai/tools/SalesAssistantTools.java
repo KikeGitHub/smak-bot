@@ -2,13 +2,16 @@ package com.smakbot.core.application.service.ai.tools;
 
 import com.smakbot.core.application.engine.HondurasDeliveryPolicy;
 import com.smakbot.core.application.engine.Money;
+import com.smakbot.core.application.engine.TenantStrategyResolver;
 import com.smakbot.core.application.service.TurnProgressPublisher;
 import com.smakbot.core.domain.model.Order;
 import com.smakbot.core.domain.model.OrderStatus;
 import com.smakbot.core.domain.model.Product;
 import com.smakbot.core.domain.model.Tenant;
 import com.smakbot.core.domain.ports.out.OrderRepositoryPort;
+import com.smakbot.core.domain.ports.out.TenantCommercialPolicyPort;
 import com.smakbot.core.domain.ports.out.TenantRepositoryPort;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.smakbot.core.infrastructure.persistence.entity.BotRuleEntity;
 import com.smakbot.core.infrastructure.persistence.entity.ProductEntity;
 import com.smakbot.core.infrastructure.persistence.repository.SpringDataBotRuleRepository;
@@ -52,6 +55,14 @@ public class SalesAssistantTools {
     private final SpringDataBotRuleRepository botRuleRepository;
     private final OrderRepositoryPort orderRepository;
     private final TenantRepositoryPort tenantRepository;
+    private TenantStrategyResolver strategyResolver = TenantStrategyResolver.defaultResolver();
+
+    @Autowired(required = false)
+    public void setStrategyResolver(TenantStrategyResolver strategyResolver) {
+        if (strategyResolver != null) {
+            this.strategyResolver = strategyResolver;
+        }
+    }
 
     public SalesAssistantTools(
             SpringDataProductRepository productRepository,
@@ -110,10 +121,12 @@ public class SalesAssistantTools {
                     .thenComparingInt(p -> -p.getStock()));
         }
 
+        Tenant tenant = tenantRepository != null ? tenantRepository.findById(safeTenant).orElse(null) : null;
+        TenantCommercialPolicyPort policy = strategyResolver.policyFor(tenant);
         List<Product> domainMatches = matches.stream().map(this::toDomainProduct).toList();
         List<Map<String, Object>> items = new ArrayList<>();
         for (Product product : domainMatches) {
-            items.add(toCatalogSummary(product, domainMatches));
+            items.add(toCatalogSummary(tenant, policy, product, domainMatches));
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -152,24 +165,32 @@ public class SalesAssistantTools {
             );
         }
 
+        Tenant tenant = tenantRepository != null ? tenantRepository.findById(safeTenant).orElse(null) : null;
+        TenantCommercialPolicyPort policy = strategyResolver.policyFor(tenant);
         Product product = toDomainProduct(entityOpt.get());
-        boolean isSet = HondurasDeliveryPolicy.isSetOrDualIndividualProduct(product, List.of(product));
+        boolean isSet = policy.enforceHondurasOnlyRules(tenant)
+                && HondurasDeliveryPolicy.isSetOrDualIndividualProduct(product, List.of(product));
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("found", true);
         result.put("sku", product.sku());
         result.put("name", product.name());
         result.put("description", product.description() != null ? product.description() : "");
-        result.put("price", Money.lempiras(product.salePrice()));
+        result.put("price", policy.formatMoney(tenant, product.salePrice()));
         result.put("stock", product.stock());
         result.put("inStock", product.inStock());
-        result.put("dimensions", HondurasDeliveryPolicy.formatDimensionsForHonduras(product.dimensions()));
-        result.put("weightLimit", HondurasDeliveryPolicy.formatWeightForHonduras(product.weightLimit()));
+        result.put("dimensions", policy.formatDimensions(tenant, product.dimensions()));
+        result.put("weightLimit", policy.formatWeight(tenant, product.weightLimit()));
         result.put("colors", product.colors() != null ? product.colors() : "Único");
         result.put("category", product.category() != null ? product.category() : "General");
-        result.put("wholesaleRule", isSet
-                ? "Línea SET: mayoreo a partir de 2 unidades (solo mencionar si pide 2+ sets)."
-                : "No mencionar '1 a 4 piezas' ni 'hasta 4' en cotizaciones normales; solo activar mayoreo si pide 5 o más piezas.");
+        if (product.verticalAttributes() != null && !product.verticalAttributes().isEmpty()) {
+            result.put("verticalAttributes", product.verticalAttributes());
+        }
+        if (policy.enforceHondurasOnlyRules(tenant)) {
+            result.put("wholesaleRule", isSet
+                    ? "Línea SET: mayoreo a partir de 2 unidades (solo mencionar si pide 2+ sets)."
+                    : "No mencionar '1 a 4 piezas' ni 'hasta 4' en cotizaciones normales; solo activar mayoreo si pide 5 o más piezas.");
+        }
         result.put("catalogPhotosCount", product.images().size());
         result.put("hasCatalogPhotos", !product.images().isEmpty());
         result.put("realPhotosCount", product.realImages().size());
@@ -292,23 +313,29 @@ public class SalesAssistantTools {
         return Map.of("found", true, "orders", views);
     }
 
-    private Map<String, Object> toCatalogSummary(Product product, List<Product> scopeCatalog) {
-        boolean isSet = HondurasDeliveryPolicy.isSetOrDualIndividualProduct(product, scopeCatalog);
+    private Map<String, Object> toCatalogSummary(Tenant tenant, TenantCommercialPolicyPort policy, Product product, List<Product> scopeCatalog) {
+        boolean hnRules = policy.enforceHondurasOnlyRules(tenant);
+        boolean isSet = hnRules && HondurasDeliveryPolicy.isSetOrDualIndividualProduct(product, scopeCatalog);
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("sku", product.sku());
         item.put("name", product.name());
-        item.put("price", Money.lempiras(product.salePrice()));
+        item.put("price", policy.formatMoney(tenant, product.salePrice()));
         item.put("stock", product.stock());
         item.put("inStock", product.inStock());
-        item.put("dimensions", HondurasDeliveryPolicy.formatDimensionsForHonduras(product.dimensions()));
+        item.put("dimensions", policy.formatDimensions(tenant, product.dimensions()));
         item.put("colors", product.colors() != null ? product.colors() : "Único");
-        item.put("weightLimit", HondurasDeliveryPolicy.formatWeightForHonduras(product.weightLimit()));
+        item.put("weightLimit", policy.formatWeight(tenant, product.weightLimit()));
         item.put("category", product.category() != null ? product.category() : "General");
         if (product.description() != null && !product.description().isBlank()) {
             String d = product.description().replaceAll("\\s+", " ").trim();
             item.put("description", d.length() > 400 ? d.substring(0, 400) + "..." : d);
         }
-        item.put("wholesaleRule", isSet ? "SET: mayoreo desde 2 uds" : "Individual: mayoreo >=5");
+        if (product.verticalAttributes() != null && !product.verticalAttributes().isEmpty()) {
+            item.put("verticalAttributes", product.verticalAttributes());
+        }
+        if (hnRules) {
+            item.put("wholesaleRule", isSet ? "SET: mayoreo desde 2 uds" : "Individual: mayoreo >=5");
+        }
         item.put("hasCatalogPhotos", !product.images().isEmpty());
         item.put("hasRealPhotos", product.hasRealImages());
         item.put("hasRealVideo", product.hasRealVideo());

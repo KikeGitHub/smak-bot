@@ -22,5 +22,9 @@ public interface OrderRepositoryPort {
 
     long countByTenant(String tenantId);
 
+    default long countActiveByScheduledDate(String tenantId, java.time.LocalDate date) {
+        return 0L;
+    }
+
     boolean existsByOrderNumber(String orderNumber);
 }

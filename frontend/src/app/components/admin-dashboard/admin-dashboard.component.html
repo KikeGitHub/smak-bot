@@ -71,6 +71,11 @@
         <span class="nav-badge">{{ orders.length }}</span>
       </button>
 
+      <button type="button" (click)="setSection('marketing')" [class.active]="activeSection === 'marketing'" class="nav-btn">
+        <span class="nav-label"><span>📈</span> Marketing y Consumo IA</span>
+        <span class="nav-badge badge-blue">{{ marketingAttributions.length }}</span>
+      </button>
+
       <!-- CONSOLA SUPER ADMIN SAAS (EXCLUSIVO ROLE_SUPER_ADMIN) -->
       <div class="sidebar-divider" *ngIf="authService.isSuperAdmin()">
         <span class="section-label">👑 Consola Super Admin</span>
@@ -1068,6 +1073,109 @@
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- ==================== SECTION 6B: MARKETING, ANALÍTICA Y CONSUMO IA ==================== -->
+      <section id="marketing" class="panel-section" *ngIf="activeSection === 'marketing'">
+        <div class="panel-header">
+          <div>
+            <div class="title-row">
+              <h2 class="panel-title">📈 Marketing, Analítica UTM y Consumo IA</h2>
+              <span class="count-pill pill-emerald" *ngIf="marketingConfig.trackingEnabled">Tracking Activo</span>
+              <span class="count-pill" *ngIf="!marketingConfig.trackingEnabled">Tracking Inactivo</span>
+            </div>
+            <p class="panel-subtitle">Configura GA4, Meta Pixel y Google Ads por comercio, revisa atribuciones UTM y monitorea tu consumo mensual de tokens.</p>
+          </div>
+          <button type="button" class="btn-primary" (click)="saveMarketingConfig()" [disabled]="savingMarketing">
+            {{ savingMarketing ? 'Guardando...' : '💾 Guardar Configuración' }}
+          </button>
+        </div>
+
+        <div class="card" style="padding: 20px; margin-bottom: 20px;">
+          <h3 style="margin-top: 0;">Configuración de Píxeles y Consentimiento</h3>
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px;">
+            <label class="field">
+              <span class="field-label">Google Analytics 4 (GA4 ID)</span>
+              <input [(ngModel)]="marketingConfig.googleAnalyticsId" name="ga4Id" placeholder="G-XXXXXXXXXX" class="control">
+            </label>
+            <label class="field">
+              <span class="field-label">Meta Pixel ID</span>
+              <input [(ngModel)]="marketingConfig.metaPixelId" name="metaPixelId" placeholder="123456789012345" class="control">
+            </label>
+            <label class="field">
+              <span class="field-label">Google Ads ID</span>
+              <input [(ngModel)]="marketingConfig.googleAdsId" name="gadsId" placeholder="AW-XXXXXXXXX" class="control">
+            </label>
+          </div>
+          <div style="display: flex; gap: 24px; margin-top: 14px; flex-wrap: wrap;">
+            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+              <input type="checkbox" [(ngModel)]="marketingConfig.trackingEnabled" name="trackingEnabled">
+              <span>Habilitar disparo de eventos en plantilla web / widget</span>
+            </label>
+            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+              <input type="checkbox" [(ngModel)]="marketingConfig.consentRequired" name="consentRequired">
+              <span>Requerir consentimiento previo de cookies (LFPDPPP)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="card" style="padding: 20px; margin-bottom: 20px;" *ngIf="tenantUsage">
+          <h3 style="margin-top: 0;">Consumo Mensual de IA — Plan {{ tenantUsage.planTier }}</h3>
+          <p class="panel-subtitle" *ngIf="tenantUsage.monthlyTokenLimit">
+            Límite mensual configurado: <strong>{{ tenantUsage.monthlyTokenLimit | number }} tokens</strong> (al superarlo se degrada automáticamente a gpt-4.1-mini sin cortar ventas).
+          </p>
+          <p class="panel-subtitle" *ngIf="!tenantUsage.monthlyTokenLimit">
+            Sin tope mensual configurado (plan ilimitado / consumo estándar).
+          </p>
+          <table class="data-table" *ngIf="tenantUsage.history.length > 0">
+            <thead>
+              <tr>
+                <th>Mes</th>
+                <th>Tokens Entrada</th>
+                <th>Tokens Salida</th>
+                <th>Total Tokens</th>
+                <th>Turnos IA</th>
+                <th>Mensajes WA</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let u of tenantUsage.history">
+                <td><strong>{{ u.yearMonth }}</strong></td>
+                <td>{{ u.promptTokens | number }}</td>
+                <td>{{ u.completionTokens | number }}</td>
+                <td><strong>{{ u.totalTokens | number }}</strong></td>
+                <td>{{ u.conversationsCount | number }}</td>
+                <td>{{ u.whatsappMessagesCount | number }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p *ngIf="tenantUsage.history.length === 0" class="panel-subtitle">Aún no hay consumo registrado este mes.</p>
+        </div>
+
+        <div class="card" style="padding: 20px;">
+          <h3 style="margin-top: 0;">Atribuciones UTM Recientes ({{ marketingAttributions.length }})</h3>
+          <table class="data-table" *ngIf="marketingAttributions.length > 0">
+            <thead>
+              <tr>
+                <th>Sesión</th>
+                <th>Source / Medium</th>
+                <th>Campaña</th>
+                <th>Landing</th>
+                <th>Fecha</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let a of marketingAttributions.slice(0, 20)">
+                <td><code>{{ a.sessionId }}</code></td>
+                <td>{{ a.utmSource || 'directo' }} / {{ a.utmMedium || '-' }}</td>
+                <td>{{ a.utmCampaign || '-' }}</td>
+                <td style="max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ a.landingPage || '-' }}</td>
+                <td>{{ a.createdAt | date:'short' }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p *ngIf="marketingAttributions.length === 0" class="panel-subtitle">Sin sesiones UTM registradas aún para este comercio.</p>
         </div>
       </section>
 

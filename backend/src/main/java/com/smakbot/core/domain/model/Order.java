@@ -2,9 +2,13 @@ package com.smakbot.core.domain.model;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** Pedido confirmado (o cancelado con trazabilidad) persistido en PostgreSQL. */
@@ -38,8 +42,41 @@ public record Order(
         OffsetDateTime cancelledAt,
         List<OrderAuditEvent> auditHistory,
         boolean whatsappOnly,
-        String shippingNotes
+        String shippingNotes,
+        LocalDate scheduledDeliveryDate,
+        String scheduledDeliverySlot,
+        BigDecimal shippingCost,
+        BigDecimal depositAmount,
+        String customMessage,
+        String referenceImageUrl,
+        Map<String, Object> customAttributes
 ) {
+    public Order {
+        shippingCost = shippingCost == null ? BigDecimal.ZERO : shippingCost;
+        depositAmount = depositAmount == null ? BigDecimal.ZERO : depositAmount;
+        customAttributes = customAttributes == null
+                ? Map.of()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(customAttributes));
+    }
+
+    /** Constructor retrocompatible de 30 argumentos (SMAK). */
+    public Order(
+            UUID id, String tenantId, String orderNumber, String customerName, String customerPhone,
+            String deliveryAddress, Double gpsLatitude, Double gpsLongitude, String gpsMapUrl,
+            String productSku, String productName, int quantity, BigDecimal unitPrice, BigDecimal total,
+            OrderStatus status, boolean requiresInvoice, String rtn, String businessName,
+            String trackingNumber, String trackingCarrier, OffsetDateTime createdAt,
+            String sourceChannel, String sourceSessionId, String clientIp,
+            String cancellationReason, String cancelledBy, OffsetDateTime cancelledAt,
+            List<OrderAuditEvent> auditHistory, boolean whatsappOnly, String shippingNotes
+    ) {
+        this(id, tenantId, orderNumber, customerName, customerPhone, deliveryAddress,
+                gpsLatitude, gpsLongitude, gpsMapUrl, productSku, productName, quantity, unitPrice, total,
+                status, requiresInvoice, rtn, businessName, trackingNumber, trackingCarrier, createdAt,
+                sourceChannel, sourceSessionId, clientIp, cancellationReason, cancelledBy, cancelledAt,
+                auditHistory, whatsappOnly, shippingNotes,
+                null, null, BigDecimal.ZERO, BigDecimal.ZERO, null, null, Map.of());
+    }
     /** Constructor retrocompatible sin whatsappOnly / shippingNotes. */
     public Order(
             UUID id, String tenantId, String orderNumber, String customerName, String customerPhone,
@@ -98,7 +135,10 @@ public record Order(
                 null, "Cargo Expreso", null,
                 channelLabel, sourceSessionId, clientIp,
                 null, null, null, events,
-                d.whatsappOnly, d.shippingNotes()
+                d.whatsappOnly, d.shippingNotes(),
+                d.scheduledDeliveryDate, d.scheduledDeliverySlot,
+                d.shippingCost, d.depositAmount, d.customMessage,
+                d.referenceImageUrl, d.customAttributes
         );
     }
 
@@ -213,7 +253,9 @@ public record Order(
                 sourceChannel, sourceSessionId, clientIp,
                 effectiveReason, effectiveCancelledBy, effectiveCancelledAt,
                 List.copyOf(updatedEvents),
-                effectiveWhatsappOnly, effectiveShippingNotes
+                effectiveWhatsappOnly, effectiveShippingNotes,
+                scheduledDeliveryDate, scheduledDeliverySlot, shippingCost, depositAmount,
+                customMessage, referenceImageUrl, customAttributes
         );
     }
 }

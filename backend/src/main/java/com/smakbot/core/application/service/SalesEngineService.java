@@ -4,6 +4,7 @@ import com.smakbot.core.application.engine.GoogleMapsUrlResolver;
 import com.smakbot.core.application.engine.HondurasDeliveryPolicy;
 import com.smakbot.core.application.engine.HondurasOrderValidator;
 import com.smakbot.core.application.engine.Money;
+import com.smakbot.core.application.engine.TenantStrategyResolver;
 import com.smakbot.core.domain.exception.ResourceNotFoundException;
 import com.smakbot.core.domain.model.*;
 import com.smakbot.core.domain.ports.in.ProcessMessageUseCase;
@@ -74,6 +75,14 @@ public class SalesEngineService implements ProcessMessageUseCase {
     private final CheckoutPromptService checkoutPromptService;
     private PlatformTransactionManager transactionManager;
     private HumanHandoffNotifierService humanHandoffNotifier;
+    private TenantStrategyResolver strategyResolver = TenantStrategyResolver.defaultResolver();
+
+    @Autowired(required = false)
+    public void setStrategyResolver(TenantStrategyResolver strategyResolver) {
+        if (strategyResolver != null) {
+            this.strategyResolver = strategyResolver;
+        }
+    }
 
     @Autowired(required = false)
     public void setTransactionManager(PlatformTransactionManager transactionManager) {
@@ -131,6 +140,9 @@ public class SalesEngineService implements ProcessMessageUseCase {
             return BotReply.text("Este asistente comercial se encuentra temporalmente inactivo. Por favor intenta más tarde.")
                     .build(CheckoutStep.IDLE);
         }
+
+        TenantCommercialPolicyPort policy = strategyResolver.policyFor(tenant);
+        TenantOrderValidatorPort validator = strategyResolver.validatorFor(tenant);
 
         List<Product> catalog = productRepo.findActiveByTenant(tenantId);
         String sessionId = msg.sessionId();
@@ -619,7 +631,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
                         ? orderStockItems.get(0).product()
                         : resolveFreshProductFromDb(tenantId, draft.productSku, cachedCandidate);
 
-                int handoverLimit = HondurasDeliveryPolicy.humanHandoverThreshold(currentProd, catalog);
+                int handoverLimit = policy.wholesaleThreshold(tenant, currentProd, catalog);
                 if (currentProd == null || currentProd.stock() <= 0) {
                     String modelName = currentProd != null ? currentProd.name() : (draft.productName != null ? draft.productName : "ese producto");
                     replyText = buildSoldOutOnConfirmationReply(modelName, currentProd != null ? currentProd : cachedCandidate, catalog);
@@ -636,6 +648,15 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     draft.recalculate();
                     session.setStep(CheckoutStep.CONFIRM);
                     nextStep = CheckoutStep.CONFIRM;
+                } else if (draft.scheduledDeliveryDate != null
+                        && tenant.maxDailyOrders() != null && tenant.maxDailyOrders() > 0
+                        && orderRepo.countActiveByScheduledDate(tenantId, draft.scheduledDeliveryDate) >= tenant.maxDailyOrders()) {
+                    replyText = "Lo sentimos, ya alcanzamos nuestra capacidad máxima de pedidos para el "
+                            + draft.scheduledDeliveryDate
+                            + ". Por favor indícanos otra fecha de entrega disponible para apartar tu pedido.";
+                    draft.scheduledDeliveryDate = null;
+                    session.setStep(CheckoutStep.CONFIRM);
+                    nextStep = CheckoutStep.CONFIRM;
                 } else if (draft.quantity >= handoverLimit) {
                     session.setSelectedSku(currentProd.sku());
                     session.setCheckout(null);
@@ -645,34 +666,66 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 } else {
                     TurnProgressPublisher.emit("validating_order", "Validando disponibilidad y preparando tu resumen...");
                     try {
+                        if (draft.depositAmount == null || draft.depositAmount.signum() == 0) {
+                            draft.depositAmount = policy.calculateDeposit(tenant, draft.total);
+                        }
                         confirmedOrder = confirmOrderWithAtomicStock(tenantId, tenant, draft, msg, orderStockItems);
+                        OrderStatus initialStatus = policy.initialOrderStatus(tenant);
+                        if (initialStatus != OrderStatus.PENDIENTE || (tenant.defaultCarrier() != null && !tenant.defaultCarrier().equals(confirmedOrder.trackingCarrier()))) {
+                            confirmedOrder = confirmedOrder.withStatusUpdate(initialStatus, null, tenant.defaultCarrier(), null, "SISTEMA");
+                            confirmedOrder = orderRepo.save(confirmedOrder);
+                        }
                         session.completeCheckout(confirmedOrder.orderNumber());
                         nextStep = CheckoutStep.IDLE;
 
-                        String finalWindow = HondurasDeliveryPolicy.estimateDeliveryWindow(confirmedOrder.deliveryAddress());
+                        String finalWindow = policy.estimateDeliveryWindow(tenant, confirmedOrder.deliveryAddress());
                         String finalWaNote = confirmedOrder.whatsappOnly() ? " (Solo llamadas por WhatsApp)" : "";
-                        String defaultFinal = HondurasDeliveryPolicy.buildFinalOrderConfirmation(
-                                draft.effectiveRecipient(),
-                                confirmedOrder.orderNumber(),
-                                draft.effectiveQuantityLabel(),
-                                draft.productName,
-                                confirmedOrder.total(),
-                                confirmedOrder.deliveryAddress(),
-                                confirmedOrder.customerPhone()
-                        );
-                        replyText = renderCheckoutPrompt(tenantId, CheckoutPromptService.FINAL_CONFIRMATION,
-                                Map.of(
-                                        "nombre", draft.effectiveRecipient(),
-                                        "orden", confirmedOrder.orderNumber(),
-                                        "cantidad", draft.effectiveQuantityLabel(),
-                                        "producto", draft.productName != null ? draft.productName : "",
-                                        "total", Money.lempiras(confirmedOrder.total()),
-                                        "direccion", confirmedOrder.deliveryAddress() != null ? confirmedOrder.deliveryAddress() : "",
-                                        "telefono", confirmedOrder.customerPhone() != null ? confirmedOrder.customerPhone() : "",
-                                        "nota_whatsapp", finalWaNote,
-                                        "ventana", finalWindow
-                                ),
-                                defaultFinal);
+                        String waCloseLink = policy.buildPostOrderWhatsAppLink(tenant, confirmedOrder);
+                        if (!policy.enforceHondurasOnlyRules(tenant)) {
+                            StringBuilder mxFinal = new StringBuilder();
+                            mxFinal.append("Muchas gracias, ").append(draft.effectiveRecipient())
+                                    .append(". Tu pedido ").append(confirmedOrder.orderNumber())
+                                    .append(" ha quedado registrado.\n\n")
+                                    .append("- Producto: ").append(draft.effectiveQuantityLabel()).append(" de ").append(draft.productName).append("\n")
+                                    .append("- Total: ").append(policy.formatMoney(tenant, confirmedOrder.total()));
+                            if (confirmedOrder.shippingCost() != null && confirmedOrder.shippingCost().signum() > 0) {
+                                mxFinal.append(" (incluye envío ").append(policy.formatMoney(tenant, confirmedOrder.shippingCost())).append(")");
+                            }
+                            mxFinal.append("\n");
+                            if (confirmedOrder.depositAmount() != null && confirmedOrder.depositAmount().signum() > 0) {
+                                mxFinal.append("- Anticipo requerido (").append(tenant.depositPercent()).append("%): ")
+                                        .append(policy.formatMoney(tenant, confirmedOrder.depositAmount())).append("\n");
+                            }
+                            mxFinal.append("- Dirección / Entrega: ").append(confirmedOrder.deliveryAddress()).append("\n")
+                                    .append("- Teléfono: ").append(confirmedOrder.customerPhone()).append("\n");
+                            if (waCloseLink != null) {
+                                mxFinal.append("\nPara confirmar tu anticipo y apartar tu fecha por WhatsApp, haz clic aquí: ").append(waCloseLink);
+                            }
+                            replyText = mxFinal.toString();
+                        } else {
+                            String defaultFinal = HondurasDeliveryPolicy.buildFinalOrderConfirmation(
+                                    draft.effectiveRecipient(),
+                                    confirmedOrder.orderNumber(),
+                                    draft.effectiveQuantityLabel(),
+                                    draft.productName,
+                                    confirmedOrder.total(),
+                                    confirmedOrder.deliveryAddress(),
+                                    confirmedOrder.customerPhone()
+                            );
+                            replyText = renderCheckoutPrompt(tenantId, CheckoutPromptService.FINAL_CONFIRMATION,
+                                    Map.of(
+                                            "nombre", draft.effectiveRecipient(),
+                                            "orden", confirmedOrder.orderNumber(),
+                                            "cantidad", draft.effectiveQuantityLabel(),
+                                            "producto", draft.productName != null ? draft.productName : "",
+                                            "total", policy.formatMoney(tenant, confirmedOrder.total()),
+                                            "direccion", confirmedOrder.deliveryAddress() != null ? confirmedOrder.deliveryAddress() : "",
+                                            "telefono", confirmedOrder.customerPhone() != null ? confirmedOrder.customerPhone() : "",
+                                            "nota_whatsapp", finalWaNote,
+                                            "ventana", finalWindow
+                                    ),
+                                    defaultFinal);
+                        }
                     } catch (InsufficientStockException soldOutEx) {
                         confirmedOrder = null;
                         session.setStep(CheckoutStep.IDLE);
@@ -764,11 +817,11 @@ public class SalesEngineService implements ProcessMessageUseCase {
             }
         }
 
-        // Sanitización suprema: sin emojis, sin negritas/asteriscos, sin "Fíjate que", sin SKUs
-        replyText = HondurasDeliveryPolicy.sanitizeCustomerReply(replyText);
+        // Sanitización según política del tenant (Honduras vs México/otros verticales)
+        replyText = policy.sanitizeReply(tenant, replyText);
 
-        // No mencionar "para pedidos de 1 a 4 unidades / hasta 4 piezas" en respuestas normales (solo cuando pidan >4 o mayoreo)
-        if (replyText != null && !replyText.isBlank()) {
+        // No mencionar "para pedidos de 1 a 4 unidades / hasta 4 piezas" en respuestas normales de SMAK/HN
+        if (policy.enforceHondurasOnlyRules(tenant) && replyText != null && !replyText.isBlank()) {
             Integer askedQty = parseQuantityFromText(rawText);
             boolean askedMoreThan4OrWholesale = (askedQty != null && askedQty > 4)
                     || containsAny(normText, "mayoreo", "por mayor", "mayorista");
@@ -784,7 +837,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
         // Consultar directamente la ficha fresca en PostgreSQL para validar precio real, fotos reales y video real actualizados
         if (selectedProduct != null) {
             selectedProduct = resolveFreshProductFromDb(tenantId, selectedProduct.sku(), selectedProduct);
-            replyText = guardReplyPricesAgainstDb(replyText, selectedProduct, catalog, session.getCheckout());
+            replyText = guardReplyPricesAgainstDb(tenant, replyText, selectedProduct, catalog, session.getCheckout());
         }
 
         // 11. Selección estricta de imágenes de catálogo (por default), fotos reales y video real (SOLO bajo solicitud del cliente)
@@ -1080,9 +1133,14 @@ public class SalesEngineService implements ProcessMessageUseCase {
      * Si el LLM inventó un precio (ej. L.2,500 cuando en BD cuesta L.2,099), lo corrige automáticamente.
      */
     String guardReplyPricesAgainstDb(String replyText, Product selectedProduct, List<Product> catalog, CheckoutDraft draft) {
+        return guardReplyPricesAgainstDb(null, replyText, selectedProduct, catalog, draft);
+    }
+
+    String guardReplyPricesAgainstDb(Tenant tenant, String replyText, Product selectedProduct, List<Product> catalog, CheckoutDraft draft) {
         if (replyText == null || replyText.isBlank() || selectedProduct == null || selectedProduct.salePrice() == null) {
             return replyText;
         }
+        TenantCommercialPolicyPort policy = strategyResolver.policyFor(tenant);
         Set<Long> allowedPrices = new LinkedHashSet<>();
         long unitPrice = selectedProduct.salePrice().setScale(0, java.math.RoundingMode.HALF_UP).longValue();
         allowedPrices.add(unitPrice);
@@ -1092,12 +1150,29 @@ public class SalesEngineService implements ProcessMessageUseCase {
         for (int q = 2; q <= 10; q++) {
             allowedPrices.add(unitPrice * q);
         }
+        if (tenant != null && tenant.deliveryZones() != null) {
+            for (DeliveryZone z : tenant.deliveryZones()) {
+                long ship = z.shippingCost().setScale(0, java.math.RoundingMode.HALF_UP).longValue();
+                allowedPrices.add(ship);
+                allowedPrices.add(unitPrice + ship);
+            }
+            if (tenant.depositPercent() > 0) {
+                allowedPrices.add(policy.calculateDeposit(tenant, selectedProduct.salePrice())
+                        .setScale(0, java.math.RoundingMode.HALF_UP).longValue());
+            }
+        }
         if (draft != null) {
             if (draft.unitPrice != null) {
                 allowedPrices.add(draft.unitPrice.setScale(0, java.math.RoundingMode.HALF_UP).longValue());
             }
             if (draft.total != null) {
                 allowedPrices.add(draft.total.setScale(0, java.math.RoundingMode.HALF_UP).longValue());
+            }
+            if (draft.shippingCost != null) {
+                allowedPrices.add(draft.shippingCost.setScale(0, java.math.RoundingMode.HALF_UP).longValue());
+            }
+            if (draft.depositAmount != null) {
+                allowedPrices.add(draft.depositAmount.setScale(0, java.math.RoundingMode.HALF_UP).longValue());
             }
         }
         if (catalog != null) {
@@ -1119,11 +1194,11 @@ public class SalesEngineService implements ProcessMessageUseCase {
             }
         }
 
-        Pattern pricePattern = Pattern.compile("L\\.\\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{3,6})(?:\\.([0-9]{2}))?");
+        Pattern pricePattern = policy.priceMentionPattern(tenant);
         Matcher matcher = pricePattern.matcher(replyText);
         StringBuffer sb = new StringBuffer();
         boolean replacedAny = false;
-        String correctFormatted = Money.lempiras(selectedProduct.salePrice());
+        String correctFormatted = policy.formatMoney(tenant, selectedProduct.salePrice());
         while (matcher.find()) {
             String digitsOnly = matcher.group(1).replace(",", "");
             long mentionedValue;
@@ -1533,6 +1608,8 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     }
                 }
                 case ADDRESS -> {
+                    TenantCommercialPolicyPort addrPolicy = strategyResolver.policyFor(tenant);
+                    TenantOrderValidatorPort addrValidator = strategyResolver.validatorFor(tenant);
                     if (location != null && location.lat() != null && location.lng() != null) {
                         draft.address = location.resolvedAddress();
                         draft.location = location;
@@ -1545,49 +1622,58 @@ public class SalesEngineService implements ProcessMessageUseCase {
                             draft.address = rawText.trim();
                         }
                     } else {
-                        String candidateAddr = (update != null && update.deliveryAddress() != null && HondurasOrderValidator.isValidHondurasAddress(update.deliveryAddress(), location))
+                        String candidateAddr = (update != null && update.deliveryAddress() != null
+                                && addrValidator.isValidDeliveryAddress(tenant, update.deliveryAddress(), location))
                                 ? update.deliveryAddress()
                                 : rawText;
                         String trimmedCandidate = candidateAddr != null ? candidateAddr.trim() : "";
                         String combinedWithHint = trimmedCandidate;
                         // Solo combinar con addressHint si trimmedCandidate NO es ya una dirección completa válida
-                        if (!HondurasOrderValidator.isValidHondurasAddress(trimmedCandidate, location)
+                        if (!addrValidator.isValidDeliveryAddress(tenant, trimmedCandidate, location)
                                 && draft.addressHint != null && !draft.addressHint.isBlank()
                                 && !trimmedCandidate.isBlank()
                                 && !normalizeCommand(trimmedCandidate).contains(normalizeCommand(draft.addressHint))) {
-                            if (HondurasOrderValidator.hasHondurasLocation(trimmedCandidate)
-                                    && !HondurasOrderValidator.hasHondurasLocation(draft.addressHint)) {
-                                // Turno 1 fue calle/referencia (en addressHint) y Turno 2 es la ciudad/municipio
+                            if (addrValidator.hasConfiguredLocation(tenant, trimmedCandidate)
+                                    && !addrValidator.hasConfiguredLocation(tenant, draft.addressHint)) {
                                 combinedWithHint = draft.addressHint.trim() + ", " + trimmedCandidate;
                             } else {
-                                // Turno previo fue ciudad (en addressHint) y ahora envía la calle/referencia
                                 combinedWithHint = trimmedCandidate + ", " + draft.addressHint.trim();
                             }
                         }
 
-                        if (HondurasOrderValidator.isValidHondurasAddress(combinedWithHint, location)) {
+                        if (addrValidator.isValidDeliveryAddress(tenant, combinedWithHint, location)) {
                             draft.address = combinedWithHint;
                             draft.addressHint = null;
                             draft.agencyPickup = HondurasOrderValidator.isAgencyAddress(combinedWithHint);
-                        } else if (HondurasOrderValidator.isPartialStreetReference(trimmedCandidate)) {
+                            Optional<DeliveryZone> matchedZone = addrPolicy.matchDeliveryZone(tenant, combinedWithHint);
+                            if (matchedZone.isPresent()) {
+                                draft.shippingCost = matchedZone.get().shippingCost();
+                                draft.recalculate();
+                                draft.depositAmount = addrPolicy.calculateDeposit(tenant, draft.total);
+                            }
+                        } else if (addrValidator.isPartialStreetReference(tenant, trimmedCandidate)) {
                             draft.addressHint = trimmedCandidate;
-                            validationError = "Anotamos tu referencia (" + trimmedCandidate
-                                    + "). ¿En qué ciudad o municipio de Honduras es la entrega?";
-                        } else if (HondurasOrderValidator.hasHondurasLocation(trimmedCandidate)) {
+                            validationError = addrPolicy.enforceHondurasOnlyRules(tenant)
+                                    ? "Anotamos tu referencia (" + trimmedCandidate + "). ¿En qué ciudad o municipio de Honduras es la entrega?"
+                                    : "Anotamos tu calle/referencia (" + trimmedCandidate + "). ¿En qué colonia y código postal es la entrega (o prefieres recoger en sucursal)?";
+                        } else if (addrValidator.hasConfiguredLocation(tenant, trimmedCandidate)) {
                             draft.addressHint = trimmedCandidate;
-                            validationError = "Anotamos la ciudad (" + trimmedCandidate
-                                    + "). Por favor indícanos tu colonia, barrio o referencias de entrega (o el nombre de la Agencia Cargo Expreso):";
+                            validationError = addrPolicy.enforceHondurasOnlyRules(tenant)
+                                    ? "Anotamos la ciudad (" + trimmedCandidate + "). Por favor indícanos tu colonia, barrio o referencias de entrega (o el nombre de la Agencia Cargo Expreso):"
+                                    : "Anotamos tu zona (" + trimmedCandidate + "). Por favor compártenos tu calle, número y referencias de entrega:";
                         } else {
                             validationError = buildPromptForStep(tenant.id(), CheckoutStep.ADDRESS, draft);
                         }
                     }
                 }
                 case PHONE -> {
-                    String candidatePhone = (update != null && update.customerPhone() != null && HondurasOrderValidator.isValidHondurasPhone(update.customerPhone()))
+                    TenantOrderValidatorPort phoneValidator = strategyResolver.validatorFor(tenant);
+                    String candidatePhone = (update != null && update.customerPhone() != null
+                            && phoneValidator.normalizeAndValidatePhone(tenant, update.customerPhone()).isPresent())
                             ? update.customerPhone() : rawText;
-                    Optional<String> validPhone = HondurasOrderValidator.normalizeAndValidatePhone(candidatePhone);
+                    Optional<String> validPhone = phoneValidator.normalizeAndValidatePhone(tenant, candidatePhone);
                     if (validPhone.isEmpty()) {
-                        validPhone = HondurasOrderValidator.normalizeAndValidatePhone(rawText);
+                        validPhone = phoneValidator.normalizeAndValidatePhone(tenant, rawText);
                     }
                     if (validPhone.isPresent()) {
                         draft.phone = validPhone.get();

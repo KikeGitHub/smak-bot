@@ -3,6 +3,9 @@ package com.smakbot.core.domain.model;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Borrador de pedido mientras el cliente recorre el checkout conversacional.
@@ -38,6 +41,14 @@ public class CheckoutDraft {
     public String pendingEdit;
     /** Variante o color elegido por el cliente para este producto (ej. "Negro/Negro", "Rosa/Blanco"). */
     public String selectedColor;
+    /** Campos opcionales para verticales bajo pedido / programación (ej. Pastelería CDMX). */
+    public LocalDate scheduledDeliveryDate;
+    public String scheduledDeliverySlot;
+    public BigDecimal shippingCost = BigDecimal.ZERO;
+    public BigDecimal depositAmount = BigDecimal.ZERO;
+    public String customMessage;
+    public String referenceImageUrl;
+    public Map<String, Object> customAttributes = new LinkedHashMap<>();
 
     /** Nombre del producto incluyendo variante/color si el cliente eligió uno. */
     public String effectiveProductLabel() {
@@ -103,7 +114,9 @@ public class CheckoutDraft {
     }
 
     public void recalculate() {
-        this.total = unitPrice.multiply(BigDecimal.valueOf(quantity));
+        BigDecimal base = unitPrice.multiply(BigDecimal.valueOf(quantity));
+        BigDecimal ship = shippingCost != null ? shippingCost : BigDecimal.ZERO;
+        this.total = base.add(ship);
     }
 
     public String effectiveQuantityLabel() {

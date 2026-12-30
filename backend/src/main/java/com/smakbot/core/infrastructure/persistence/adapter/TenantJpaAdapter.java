@@ -33,7 +33,16 @@ public class TenantJpaAdapter implements TenantRepositoryPort {
                 e.getBusinessType(),
                 e.getBotPersona(),
                 e.getScopePolicy(),
-                e.getOrderPrefix()
+                e.getOrderPrefix(),
+                e.getVertical(),
+                e.getDeliveryZones(),
+                e.getDepositPercent(),
+                e.getMaxDailyOrders(),
+                e.getMinLeadDays(),
+                e.getDefaultCarrier(),
+                e.getPrivacyPolicyUrl(),
+                e.getPlanTier(),
+                e.getMonthlyTokenLimit()
         );
     }
 }

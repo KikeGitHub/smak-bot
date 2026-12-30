@@ -1,10 +1,13 @@
 package com.smakbot.core.domain.model;
 
 import java.math.BigDecimal;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
-/** Producto del catálogo de un tenant (incluye fotos de catálogo, fotos reales máx. 3 y video real máx. 1). */
+/** Producto del catálogo de un tenant (incluye fotos de catálogo, fotos reales máx. 3, video real máx. 1 y atributos por vertical). */
 public record Product(
         UUID id,
         String tenantId,
@@ -22,7 +25,8 @@ public record Product(
         List<String> images,
         List<String> realImages,
         String realVideoUrl,
-        boolean active
+        boolean active,
+        Map<String, Object> verticalAttributes
 ) {
     public Product {
         keywords = keywords == null ? List.of() : List.copyOf(keywords);
@@ -39,6 +43,21 @@ public record Product(
         }
         realVideoUrl = (realVideoUrl != null && !realVideoUrl.isBlank()) ? realVideoUrl.trim() : null;
         salePrice = salePrice == null ? BigDecimal.ZERO : salePrice;
+        verticalAttributes = verticalAttributes == null
+                ? Map.of()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(verticalAttributes));
+    }
+
+    /** Constructor retrocompatible sin verticalAttributes. */
+    public Product(
+            UUID id, String tenantId, String sku, String name, String description,
+            BigDecimal regularPrice, BigDecimal salePrice, int stock, String dimensions,
+            String weightLimit, String colors, String category, List<String> keywords,
+            List<String> images, List<String> realImages, String realVideoUrl, boolean active
+    ) {
+        this(id, tenantId, sku, name, description, regularPrice, salePrice, stock,
+                dimensions, weightLimit, colors, category, keywords, images, realImages,
+                realVideoUrl, active, Map.of());
     }
 
     /** Constructor retrocompatible sin fotos/video reales. */
@@ -101,6 +120,6 @@ public record Product(
     public Product withStock(int newStock) {
         return new Product(id, tenantId, sku, name, description, regularPrice, salePrice,
                 Math.max(0, newStock), dimensions, weightLimit, colors, category, keywords, images,
-                realImages, realVideoUrl, active);
+                realImages, realVideoUrl, active, verticalAttributes);
     }
 }

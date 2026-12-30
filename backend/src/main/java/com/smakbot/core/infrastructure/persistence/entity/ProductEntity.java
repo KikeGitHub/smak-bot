@@ -7,7 +7,9 @@ import org.hibernate.type.SqlTypes;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Entity
@@ -68,6 +70,10 @@ public class ProductEntity {
     @Column(name = "real_video_url", columnDefinition = "TEXT")
     private String realVideoUrl;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "vertical_attributes", columnDefinition = "jsonb")
+    private Map<String, Object> verticalAttributes = new LinkedHashMap<>();
+
     @Column(name = "is_active", nullable = false)
     private boolean active = true;
 
@@ -118,6 +124,10 @@ public class ProductEntity {
     public void setImages(List<String> images) { this.images = images; }
     public List<String> getRealImages() { return realImages; }
     public void setRealImages(List<String> realImages) { this.realImages = realImages != null ? realImages : new ArrayList<>(); }
+    public Map<String, Object> getVerticalAttributes() { return verticalAttributes; }
+    public void setVerticalAttributes(Map<String, Object> verticalAttributes) {
+        this.verticalAttributes = verticalAttributes != null ? new LinkedHashMap<>(verticalAttributes) : new LinkedHashMap<>();
+    }
     public String getRealVideoUrl() { return realVideoUrl; }
     public void setRealVideoUrl(String realVideoUrl) { this.realVideoUrl = realVideoUrl; }
     public boolean isActive() { return active; }

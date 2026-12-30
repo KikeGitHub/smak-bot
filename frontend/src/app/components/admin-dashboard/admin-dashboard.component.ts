@@ -18,6 +18,12 @@ import { Subscription } from 'rxjs';
 import { AuthService, AuthUser } from '../../services/auth.service';
 import { HandoffAlertEvent, HandoffAlertSseService } from '../../services/handoff-alert-sse.service';
 import {
+  MarketingAdminService,
+  MarketingAttributionDTO,
+  TenantMarketingConfigDTO,
+  TenantUsageSummaryDTO
+} from '../../services/marketing-admin.service';
+import {
   GlobalMetricsDTO,
   SuperAdminService,
   TenantSummaryDTO,
@@ -52,9 +58,23 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     | 'sinonimos'
     | 'simulador'
     | 'pedidos'
+    | 'marketing'
     | 'super-metrics'
     | 'super-tenants'
     | 'super-users' = 'catalogo';
+
+  // MARKETING, ANALÍTICA UTM Y CONSUMO IA POR TENANT
+  marketingConfig: TenantMarketingConfigDTO = {
+    tenantId: 'smak',
+    googleAnalyticsId: '',
+    metaPixelId: '',
+    googleAdsId: '',
+    trackingEnabled: false,
+    consentRequired: true
+  };
+  marketingAttributions: MarketingAttributionDTO[] = [];
+  tenantUsage: TenantUsageSummaryDTO | null = null;
+  savingMarketing = false;
 
   // FLUJO DE COMPRA EDITABLE POR TENANT
   checkoutPrompts: CheckoutPromptDTO[] = [];
@@ -229,6 +249,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     public readonly authService: AuthService,
     private readonly superAdminService: SuperAdminService,
     private readonly handoffSseService: HandoffAlertSseService,
+    private readonly marketingAdminService: MarketingAdminService,
     private readonly http: HttpClient
   ) {}
 
@@ -469,6 +490,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
       | 'sinonimos'
       | 'simulador'
       | 'pedidos'
+      | 'marketing'
       | 'super-metrics'
       | 'super-tenants'
       | 'super-users'
@@ -485,9 +507,42 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     if (section === 'flujo-compra') {
       this.loadCheckoutPrompts();
     }
+    if (section === 'marketing') {
+      this.loadMarketingData();
+    }
     if (section.startsWith('super-')) {
       this.loadSuperAdminData();
     }
+  }
+
+  loadMarketingData(): void {
+    this.marketingAdminService.getConfig(this.tenantId).subscribe({
+      next: (cfg) => { this.marketingConfig = cfg; },
+      error: () => {}
+    });
+    this.marketingAdminService.listAttributions(this.tenantId).subscribe({
+      next: (rows) => { this.marketingAttributions = rows || []; },
+      error: () => { this.marketingAttributions = []; }
+    });
+    this.marketingAdminService.getUsage(this.tenantId).subscribe({
+      next: (usage) => { this.tenantUsage = usage; },
+      error: () => { this.tenantUsage = null; }
+    });
+  }
+
+  saveMarketingConfig(): void {
+    this.savingMarketing = true;
+    this.marketingAdminService.saveConfig(this.tenantId, this.marketingConfig).subscribe({
+      next: (saved) => {
+        this.marketingConfig = saved;
+        this.savingMarketing = false;
+        this.notify('Configuración de Marketing y Analítica guardada.');
+      },
+      error: () => {
+        this.savingMarketing = false;
+        this.notify('No se pudo guardar la configuración de Marketing.');
+      }
+    });
   }
 
   notify(msg: string): void {

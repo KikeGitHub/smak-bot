@@ -18,6 +18,9 @@ public interface SpringDataOrderRepository extends JpaRepository<OrderEntity, UU
     long countByTenantIdAndStatusIgnoreCase(String tenantId, String status);
     boolean existsByOrderNumber(String orderNumber);
 
+    @Query("SELECT COUNT(o) FROM OrderEntity o WHERE o.tenantId = :tenantId AND o.scheduledDeliveryDate = :date AND UPPER(COALESCE(o.status, '')) <> 'CANCELADO'")
+    long countActiveByTenantIdAndScheduledDate(@Param("tenantId") String tenantId, @Param("date") java.time.LocalDate date);
+
     @Query("SELECT COALESCE(SUM(o.total), 0) FROM OrderEntity o WHERE o.tenantId = :tenantId AND UPPER(COALESCE(o.status, '')) <> 'CANCELADO'")
     java.math.BigDecimal sumConfirmedRevenueByTenantId(@Param("tenantId") String tenantId);
 
