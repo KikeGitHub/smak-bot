@@ -493,15 +493,15 @@ class SalesFlowInterruptionAndPriceFirstTest {
         session.setStep(CheckoutStep.NAME);
         localStore.put(sid, session);
 
-        // 3. Punto 3: "tienes 5 piezas? Cuanto?" es consulta informativa, NO pedido confirmado de mayoreo -> NO bloquea en HUMAN ni altera draft.quantity a 5
+        // 3. Punto 3: "tienes 5 piezas? Cuanto?" es consulta informativa, NO pedido confirmado de mayoreo -> NO bloquea en HUMAN ni altera draft.quantity a 5 (incluso si GPT devuelve nextStep=NAME)
         when(mockAi.generateReply(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new AiSalesAssistantPort.AssistantDecision(
                         "Sí, tenemos stock para 5 piezas.",
-                        CheckoutStep.HUMAN,
+                        CheckoutStep.NAME,
                         gamerChair.sku(),
                         false, false, false, false,
                         new AiSalesAssistantPort.DraftUpdate(gamerChair.sku(), 5, null, null, null, null, null, null, null, null),
-                        AiSalesAssistantPort.MessageIntent.UPDATE_QUANTITY
+                        AiSalesAssistantPort.MessageIntent.SIDE_QUESTION_IN_CHECKOUT
                 ));
 
         BotReply r5 = engine.process(new IncomingMessage("smak", Channel.WHATSAPP, cid, "tienes 5 piezas? Cuanto?", null, null));

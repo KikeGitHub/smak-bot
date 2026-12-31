@@ -395,7 +395,41 @@ public class SalesEngineService implements ProcessMessageUseCase {
             replyText = stripPrematureAskNamePrompt(replyText);
         }
         boolean wholesaleInquiryHandled = false;
-        if (nextStep == CheckoutStep.HUMAN) {
+        Integer directInquiredQty = hasExplicitQuantityInMessage(rawText) ? parseQuantityFromText(rawText) : null;
+        Product freshForWholesaleInquiry = selectedProduct != null
+                ? resolveFreshProductFromDb(tenantId, selectedProduct.sku(), selectedProduct)
+                : null;
+        if (directInquiredQty != null && freshForWholesaleInquiry != null) {
+            int directLimit = HondurasDeliveryPolicy.humanHandoverThreshold(freshForWholesaleInquiry, catalog);
+            if (directInquiredQty >= directLimit && isWholesaleInquiryOnly(rawText, normText)) {
+                wholesaleInquiryHandled = true;
+                if (freshForWholesaleInquiry.stock() <= 0) {
+                    nextStep = CheckoutStep.IDLE;
+                    session.setCheckout(null);
+                    session.setStep(CheckoutStep.IDLE);
+                    replyText = "El modelo " + freshForWholesaleInquiry.name() + " se encuentra temporalmente agotado. ¿Te gustaría que te muestre otro modelo similar disponible?";
+                } else if (directInquiredQty > freshForWholesaleInquiry.stock()) {
+                    nextStep = (prevStep.isCheckout() && session.getCheckout() != null) ? prevStep : CheckoutStep.IDLE;
+                    session.setStep(nextStep);
+                    replyText = "De momento no contamos con " + directInquiredQty + " unidades en stock; solo nos quedan " + freshForWholesaleInquiry.stock()
+                            + (freshForWholesaleInquiry.stock() == 1 ? " unidad disponible" : " unidades disponibles")
+                            + " de " + freshForWholesaleInquiry.name() + ". ¿Te gustaría apartar "
+                            + (freshForWholesaleInquiry.stock() == 1 ? "esa unidad?" : "las " + freshForWholesaleInquiry.stock() + " disponibles?");
+                } else {
+                    if (session.getCheckout() != null && session.getCheckout().quantity >= directLimit) {
+                        session.getCheckout().quantity = 1;
+                        session.getCheckout().quantityConfirmed = false;
+                        session.getCheckout().quantityLabel = "1 unidad";
+                        session.getCheckout().recalculate();
+                    }
+                    nextStep = (prevStep.isCheckout() && session.getCheckout() != null) ? prevStep : CheckoutStep.IDLE;
+                    session.setStep(nextStep);
+                    replyText = buildWholesaleInquiryReply(freshForWholesaleInquiry, directInquiredQty, directLimit, tenant,
+                            nextStep == CheckoutStep.NAME && !hasCapturedAnyPersonalCheckoutData(session.getCheckout()));
+                }
+            }
+        }
+        if (!wholesaleInquiryHandled && nextStep == CheckoutStep.HUMAN) {
             boolean isExplicitHuman = containsAny(normText, "asesor", "asesora", "humano", "humana", "hablar con alguien", "con una persona", "persona real");
             Integer parsedMsgQty = parseQuantityFromText(rawText);
             int candidateQty = (decision.draftUpdate() != null && decision.draftUpdate().quantity() != null)
@@ -874,7 +908,16 @@ public class SalesEngineService implements ProcessMessageUseCase {
             clientAskedForRealPhotos = true;
         }
         boolean clientAskedForPhotos = isPhotoQuery(normText);
-        boolean botMentionsSendingPhoto = containsPhotoSendPhrase(replyText);
+        // Si el cliente preguntó en abstracto "¿tienes fotos reales de alguna?" (sin nombrar un modelo específico)
+        // y la respuesta del asistente le está preguntando cuál modelo desea ver, NO adjuntar foto del modelo viejo todavía.
+        boolean genericWhichRealPhotoQuestion = containsAny(normText, "de alguna", "de algun", "de cuales", "de esas", "de todas", "en alguna")
+                && matchDistinctiveProductFromCatalog(normText, catalog).isEmpty()
+                && containsAny(replyNormForMedia, "cual te", "de cual", "cual modelo", "que modelo", "cual prefieres", "ver primero");
+        if (genericWhichRealPhotoQuestion) {
+            clientAskedForRealPhotos = false;
+            clientAskedForPhotos = false;
+        }
+        boolean botMentionsSendingPhoto = !genericWhichRealPhotoQuestion && containsPhotoSendPhrase(replyText);
 
         // Limpiar ofertas proactivas no solicitadas de fotos reales o video cuando el cliente no las pidió
         if (!clientAskedForRealPhotos && !clientAskedForRealVideo && replyText != null) {
@@ -949,11 +992,15 @@ public class SalesEngineService implements ProcessMessageUseCase {
                 } else if (!lowerReply.contains("real")) {
                     replyText = session.inCheckout() ? (realConfirm + "\n\n" + replyText) : realConfirm;
                 } else {
+                    boolean asksColorInsteadOfSharing = replyText.contains("?")
+                            && containsAny(lowerReply, "te gustaría ver", "te gustaria ver", "cual prefieres", "cuál prefieres");
                     boolean teaserWithoutShare = lowerReply.contains("disponibles")
                             && !lowerReply.contains("comparto")
                             && !lowerReply.contains("aqui tienes")
                             && !lowerReply.contains("aquí tienes");
-                    if (teaserWithoutShare) {
+                    if (asksColorInsteadOfSharing) {
+                        replyText = realConfirm + " Si deseas ver la foto real en otro color disponible, indícamelo y con gusto te la envío.";
+                    } else if (teaserWithoutShare) {
                         replyText = realConfirm;
                     } else {
                         replyText = replyText.replaceAll("(?i)\\s*Tenemos \\d+ fotos? reales? disponibles? para que las veas\\.?", "").trim();
@@ -1507,7 +1554,8 @@ public class SalesEngineService implements ProcessMessageUseCase {
         if (rawText != null && !rawText.isBlank()) {
             if (!isQuestion) {
                 if (prevStep != CheckoutStep.ADDRESS && prevStep != CheckoutStep.PHONE
-                        && hasExplicitQuantityInMessage(rawText)) {
+                        && hasExplicitQuantityInMessage(rawText)
+                        && !isWholesaleInquiryOnly(rawText, normalizeCommand(rawText))) {
                     Integer multiQty = parseQuantityFromText(rawText);
                     if (multiQty != null && multiQty > 0) {
                         currentDraft.quantity = multiQty;
@@ -1560,7 +1608,8 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     currentDraft.agencyPickup = HondurasOrderValidator.isAgencyAddress(currentDraft.address);
                 }
                 if (prevStep != CheckoutStep.ADDRESS && prevStep != CheckoutStep.PHONE
-                        && hasExplicitQuantityInMessage(rawText)) {
+                        && hasExplicitQuantityInMessage(rawText)
+                        && !isWholesaleInquiryOnly(rawText, normalizeCommand(rawText))) {
                     Integer multiQty = parseQuantityFromText(rawText);
                     if (multiQty != null && multiQty > 0) {
                         currentDraft.quantity = multiQty;
