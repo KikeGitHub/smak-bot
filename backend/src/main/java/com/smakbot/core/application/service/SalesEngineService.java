@@ -961,19 +961,21 @@ public class SalesEngineService implements ProcessMessageUseCase {
             clientAskedForRealPhotos = true;
         }
         boolean clientAskedForPhotos = isPhotoQuery(normText);
-        // Si el cliente preguntó en abstracto "¿tienes fotos reales de alguna?" (sin nombrar un modelo específico)
-        // y la respuesta del asistente le está preguntando cuál modelo desea ver, NO adjuntar foto del modelo viejo todavía.
-        boolean genericWhichRealPhotoQuestion = containsAny(normText, "de alguna", "de algun", "de cuales", "de esas", "de todas", "en alguna")
+        // Si el cliente preguntó por una familia/varias opciones pidiendo FOTOS REALES (ej. "ver fotos reales de sillas", "fotos reales de todas las sillas"),
+        // NO debemos entrar al caso "¿de cuál?" con fotos de catálogo; enviamos directamente SOLO las fotos reales disponibles con el nombre de cada modelo.
+        boolean isMultiRealPhotosRequest = clientAskedForRealPhotos && isMultiProductRealPhotosRequest(normText, rawText, catalog);
+        boolean genericWhichRealPhotoQuestion = !isMultiRealPhotosRequest
+                && containsAny(normText, "de alguna", "de algun", "de cuales", "de esas", "de todas", "en alguna")
                 && matchDistinctiveProductFromCatalog(normText, catalog).isEmpty()
                 && containsAny(replyNormForMedia, "cual te", "de cual", "cual modelo", "que modelo", "cual prefieres", "ver primero");
         if (genericWhichRealPhotoQuestion) {
             clientAskedForRealPhotos = false;
             clientAskedForPhotos = false;
         }
-        boolean botMentionsSendingPhoto = !genericWhichRealPhotoQuestion && containsPhotoSendPhrase(replyText);
+        boolean botMentionsSendingPhoto = !genericWhichRealPhotoQuestion && !isMultiRealPhotosRequest && containsPhotoSendPhrase(replyText);
 
         // Limpiar ofertas proactivas no solicitadas de fotos reales o video cuando el cliente no las pidió
-        if (!clientAskedForRealPhotos && !clientAskedForRealVideo && replyText != null) {
+        if (!clientAskedForRealPhotos && !clientAskedForRealVideo && !genericWhichRealPhotoQuestion && replyText != null) {
             replyText = stripUnsolicitedRealMediaOffer(replyText);
         }
 
@@ -982,10 +984,11 @@ public class SalesEngineService implements ProcessMessageUseCase {
         boolean hasRealVideo = selectedProduct != null && selectedProduct.hasRealVideo();
 
         List<String> imagesToSend = Collections.emptyList();
+        List<String> imageCaptionsToSend = Collections.emptyList();
         String videoToSend = null;
         String prodLabel = selectedProduct != null ? selectedProduct.name() : "este modelo";
 
-        if (selectedProduct == null && (clientAskedForRealPhotos || clientAskedForRealVideo)) {
+        if (selectedProduct == null && (clientAskedForRealPhotos || clientAskedForRealVideo) && !isMultiRealPhotosRequest) {
             String lowerNoProd = replyText.toLowerCase();
             if (!lowerNoProd.contains("que producto") && !lowerNoProd.contains("qué producto")
                     && !lowerNoProd.contains("que modelo") && !lowerNoProd.contains("qué modelo")
@@ -1025,8 +1028,37 @@ public class SalesEngineService implements ProcessMessageUseCase {
             }
         }
 
-        // 12b. Fotos reales solicitadas explícitamente (o por seguimiento)
-        if (clientAskedForRealPhotos && selectedProduct != null) {
+        // 12a-bis. Fotos reales de múltiples modelos de una familia ("ver fotos reales de sillas", "fotos reales de todas las sillas")
+        // Regla estricta: enviar ÚNICAMENTE los modelos que SÍ tienen fotos reales en BD, con su foto real y su nombre.
+        if (isMultiRealPhotosRequest) {
+            List<Product> realFamilyMatches = findInStockProductsWithRealImagesForFamily(tenantId, normText, catalog, selectedProduct, session);
+            if (!realFamilyMatches.isEmpty()) {
+                List<String> realUrls = new ArrayList<>();
+                List<String> realCaptions = new ArrayList<>();
+                StringBuilder listText = new StringBuilder("Con gusto te comparto las fotos reales de nuestras opciones disponibles");
+                String fam = detectFamilyFromText(normText);
+                if (fam != null) {
+                    listText.append(" en ").append(fam).append("s");
+                }
+                listText.append(":\n\n");
+                for (Product rp : realFamilyMatches) {
+                    if (!rp.hasRealImages()) continue;
+                    realUrls.add(rp.firstRealImages(1).get(0));
+                    String priceStr = rp.salePrice() != null ? " - " + Money.lempiras(rp.salePrice()) : "";
+                    realCaptions.add(rp.name() + priceStr + " (Foto real)");
+                    listText.append("- ").append(rp.name()).append(priceStr).append("\n");
+                    if (realUrls.size() >= 6) break;
+                }
+                listText.append("\n¿Cuál modelo te gustaría cotizar o apartar?");
+                imagesToSend = realUrls;
+                imageCaptionsToSend = realCaptions;
+                replyText = listText.toString();
+            } else {
+                imagesToSend = Collections.emptyList();
+                imageCaptionsToSend = Collections.emptyList();
+                replyText = "De momento no contamos con fotos reales cargadas para esos modelos. ¿Te gustaría que te muestre las fotos de catálogo oficial?";
+            }
+        } else if (clientAskedForRealPhotos && selectedProduct != null) {
             if (hasRealImages) {
                 imagesToSend = selectedProduct.firstRealImages(3);
                 String realConfirm = "Con gusto te comparto " + (imagesToSend.size() > 1 ? "las fotos reales" : "la foto real")
@@ -1056,7 +1088,10 @@ public class SalesEngineService implements ProcessMessageUseCase {
                     } else if (teaserWithoutShare) {
                         replyText = realConfirm;
                     } else {
-                        replyText = replyText.replaceAll("(?i)\\s*Tenemos \\d+ fotos? reales? disponibles? para que las veas\\.?", "").trim();
+                        replyText = replyText
+                                .replaceAll("(?i)\\s*Si\\s+(?:deseas|quieres)\\s+ver\\s+(?:la\\s+)?fotos?\\s+reales?[^.?!\\n]*[.?!]?", "")
+                                .replaceAll("(?i)\\s*Tenemos \\d+ fotos? reales? disponibles? para que las veas\\.?", "")
+                                .trim();
                         if (replyText.isBlank() || !replyText.toLowerCase().contains("real")) {
                             replyText = realConfirm;
                         }
@@ -1141,6 +1176,9 @@ public class SalesEngineService implements ProcessMessageUseCase {
             replyText = appendHandoffContactIfMissing(replyText, tenantId, tenant, selectedProduct, reqQty, !isExplicitHuman);
         }
 
+        // Sanitización final de formato después de construir textos multimedia (evita preguntas pegadas a viñetas)
+        replyText = HondurasDeliveryPolicy.sanitizeCustomerReply(replyText);
+
         // 13. Registrar turno en historial conversacional (16 turnos) ya con el texto definitivo de multimedia y handoff
         String userTurnText = !rawText.isBlank()
                 ? rawText
@@ -1152,6 +1190,7 @@ public class SalesEngineService implements ProcessMessageUseCase {
         return BotReply.text(replyText)
                 .product(selectedProduct)
                 .images(imagesToSend)
+                .imageCaptions(imageCaptionsToSend)
                 .videoUrl(videoToSend)
                 .orderDraft(session.getCheckout())
                 .confirmedOrder(confirmedOrder)
@@ -3466,11 +3505,59 @@ public class SalesEngineService implements ProcessMessageUseCase {
     }
 
     private String stripUnsolicitedRealMediaOffer(String text) {
-        String cleaned = text.replaceAll(
-                "(?i)\\s*¿[^¿?\\n]*(?:fotos?\\s+reales?|im[aá]genes?\\s+reales?|video\\s+real|video\\s+del\\s+producto)[^¿?\\n]*\\?",
-                ""
-        ).replaceAll("\\s{2,}", " ").trim();
+        String cleaned = text
+                .replaceAll("(?i)\\s*¿[^¿?\\n]*(?:fotos?\\s+reales?|im[aá]genes?\\s+reales?|video\\s+real|video\\s+del\\s+producto)[^¿?\\n]*\\?", "")
+                .replaceAll("(?i)\\s*Si\\s+(?:deseas|quieres)\\s+ver\\s+(?:la\\s+|una\\s+)?fotos?\\s+reales?[^.?!\\n]*[.?!]?", "")
+                .replaceAll("[ \\t]{2,}", " ")
+                .trim();
         return cleaned.isBlank() ? text : cleaned;
+    }
+
+    private boolean isMultiProductRealPhotosRequest(String normText, String rawText, List<Product> catalog) {
+        if (normText == null || normText.isBlank()) return false;
+        String custNorm = normalizeCommand(extractCustomerMessagePart(rawText));
+        if (matchDistinctiveProductFromCatalog(custNorm, catalog).isPresent()) {
+            return false;
+        }
+        return containsAny(custNorm,
+                "sillas", "mesas", "grifos", "bancos", "escritorios", "estanterias",
+                "todas", "todos", "de alguna", "de algun", "de cuales", "de esas", "de esos", "otros modelos", "otras opciones");
+    }
+
+    private List<Product> findInStockProductsWithRealImagesForFamily(
+            String tenantId,
+            String normText,
+            List<Product> catalog,
+            Product selectedProduct,
+            ChatSession session) {
+        if (catalog == null || catalog.isEmpty()) return List.of();
+        String targetFamily = detectFamilyFromText(normText);
+        if (targetFamily == null) {
+            targetFamily = detectFamilyFromText(findLastAssistantNormalizedTurn(session));
+        }
+
+        List<Product> result = new ArrayList<>();
+        for (Product cached : catalog) {
+            if (!cached.active()) continue;
+            Product p = resolveFreshProductFromDb(tenantId, cached.sku(), cached);
+            if (p == null || !p.active() || !p.inStock() || !p.hasRealImages()) continue;
+            String nameNorm = normalizeCommand(p.name());
+            String hay = normalizeCommand(p.name() + " " + p.category() + " " + String.join(" ", p.keywords()));
+            if (targetFamily != null) {
+                if ("silla".equals(targetFamily)) {
+                    if (nameNorm.contains("ruedas") && !normText.contains("rueda")) continue;
+                    if (nameNorm.contains("sillon") && !nameNorm.contains("ejecutiv") && !normText.contains("sillon")) continue;
+                    if ((nameNorm.contains("banco") || nameNorm.contains("taburete")) && !normText.contains("banco")) continue;
+                    if (!nameNorm.contains("silla") && !nameNorm.contains("ejecutiv")) continue;
+                } else if (!hay.contains(targetFamily)) {
+                    continue;
+                }
+                result.add(p);
+            } else {
+                result.add(p);
+            }
+        }
+        return result;
     }
 
     private boolean containsPhotoSendPhrase(String replyText) {

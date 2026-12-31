@@ -303,6 +303,9 @@ public final class HondurasDeliveryPolicy {
         text = text.replaceAll("[ \\t]{2,}", " ");
         text = text.replaceAll(" +([.,!?:;])", "$1");
         text = text.replaceAll("(?m)^[ \\t]+|[ \\t]+$", "");
+        // 5b. Separar claramente viñetas y preguntas de cierre para lectura limpia en WhatsApp
+        text = text.replaceAll("(?m)^(- [^\\n]+?)\\s+(¿[^\\n]+)$", "$1\n\n$2");
+        text = text.replaceAll("(?m)^(- [^\\n]+)\\n(?![ \\t]*[-•\\*]|\\s*$)", "$1\n\n");
         text = text.replaceAll("\\n{3,}", "\n\n");
         return text.trim();
     }

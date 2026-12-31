@@ -10,6 +10,7 @@ public record BotReply(
         CheckoutStep step,
         Product product,
         List<String> images,
+        List<String> imageCaptions,
         String videoUrl,
         CheckoutDraft orderDraft,
         Order confirmedOrder,
@@ -18,10 +19,26 @@ public record BotReply(
 ) {
     public BotReply {
         images = images == null ? List.of() : List.copyOf(images);
+        imageCaptions = imageCaptions == null ? List.of() : List.copyOf(imageCaptions);
         videoUrl = (videoUrl != null && !videoUrl.isBlank()) ? videoUrl.trim() : null;
     }
 
-    /** Constructor retrocompatible sin videoUrl. */
+    /** Constructor retrocompatible sin imageCaptions. */
+    public BotReply(
+            String text,
+            CheckoutStep step,
+            Product product,
+            List<String> images,
+            String videoUrl,
+            CheckoutDraft orderDraft,
+            Order confirmedOrder,
+            GeoLocation location,
+            boolean human
+    ) {
+        this(text, step, product, images, List.of(), videoUrl, orderDraft, confirmedOrder, location, human);
+    }
+
+    /** Constructor retrocompatible sin videoUrl ni imageCaptions. */
     public BotReply(
             String text,
             CheckoutStep step,
@@ -32,7 +49,7 @@ public record BotReply(
             GeoLocation location,
             boolean human
     ) {
-        this(text, step, product, images, null, orderDraft, confirmedOrder, location, human);
+        this(text, step, product, images, List.of(), null, orderDraft, confirmedOrder, location, human);
     }
 
     public static Builder text(String text) {
@@ -43,6 +60,7 @@ public record BotReply(
         private final String text;
         private Product product;
         private List<String> images = List.of();
+        private List<String> imageCaptions = List.of();
         private String videoUrl;
         private CheckoutDraft orderDraft;
         private Order confirmedOrder;
@@ -53,6 +71,7 @@ public record BotReply(
 
         public Builder product(Product p) { this.product = p; return this; }
         public Builder images(List<String> i) { this.images = i; return this; }
+        public Builder imageCaptions(List<String> c) { this.imageCaptions = c; return this; }
         public Builder videoUrl(String v) { this.videoUrl = v; return this; }
         public Builder orderDraft(CheckoutDraft d) { this.orderDraft = d; return this; }
         public Builder confirmedOrder(Order o) { this.confirmedOrder = o; return this; }
@@ -60,7 +79,7 @@ public record BotReply(
         public Builder human(boolean h) { this.human = h; return this; }
 
         public BotReply build(CheckoutStep step) {
-            return new BotReply(text, step, product, images, videoUrl, orderDraft, confirmedOrder, location, human);
+            return new BotReply(text, step, product, images, imageCaptions, videoUrl, orderDraft, confirmedOrder, location, human);
         }
     }
 }
