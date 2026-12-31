@@ -146,15 +146,10 @@ public class HumanHandoffNotifierService {
     }
 
     /**
-     * Construye el enlace directo de WhatsApp (https://wa.me/{salesAlertPhone}?text=...)
-     * para entregárselo al cliente al escalar a HUMAN, evitando que quede esperando sin contacto.
+     * Resuelve el teléfono directo del especialista/ventas configurado en WhatsAppConfig (salesAlertPhone),
+     * con fallback a tenant.phoneContact(), formateado para mostrar al cliente (ej. "+504 3306-2631").
      */
-    public String buildCustomerDirectContactSuffix(
-            String tenantId,
-            Tenant tenant,
-            Product product,
-            Integer requestedQuantity,
-            boolean isWholesale) {
+    public String resolveDirectSalesPhone(String tenantId, Tenant tenant) {
         String rawPhone = null;
         if (whatsAppConfigRepo != null && tenantId != null && !tenantId.isBlank()) {
             rawPhone = whatsAppConfigRepo.findByTenantId(tenantId.trim())
@@ -175,7 +170,24 @@ public class HumanHandoffNotifierService {
         if (digits.length() == 8) {
             digits = "504" + digits;
         }
-        String formattedPhone = formatDisplayPhone(digits);
+        return formatDisplayPhone(digits);
+    }
+
+    /**
+     * Construye el enlace directo de WhatsApp (https://wa.me/{salesAlertPhone}?text=...)
+     * para entregárselo al cliente al escalar a HUMAN, evitando que quede esperando sin contacto.
+     */
+    public String buildCustomerDirectContactSuffix(
+            String tenantId,
+            Tenant tenant,
+            Product product,
+            Integer requestedQuantity,
+            boolean isWholesale) {
+        String formattedPhone = resolveDirectSalesPhone(tenantId, tenant);
+        if (formattedPhone.isBlank()) {
+            return "";
+        }
+        String digits = formattedPhone.replaceAll("\\D", "");
         String prefillText;
         if (isWholesale && product != null) {
             int qty = (requestedQuantity != null && requestedQuantity > 0) ? requestedQuantity : 5;

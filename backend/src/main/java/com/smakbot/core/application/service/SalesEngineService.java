@@ -3341,9 +3341,14 @@ public class SalesEngineService implements ProcessMessageUseCase {
         boolean isSet = HondurasDeliveryPolicy.isSetProduct(product);
         String unitWord = isSet ? (inquiredQty == 1 ? "set" : "sets") : (inquiredQty == 1 ? "unidad" : "unidades");
         String unitPrice = product != null && product.salePrice() != null ? Money.lempiras(product.salePrice()) : "";
-        String phoneDisplay = (tenant != null && tenant.phoneContact() != null && !tenant.phoneContact().isBlank())
-                ? tenant.phoneContact().trim()
-                : "+504 3306-2631";
+        String phoneDisplay = (humanHandoffNotifier != null && tenant != null)
+                ? humanHandoffNotifier.resolveDirectSalesPhone(tenant.id(), tenant)
+                : "";
+        if (phoneDisplay.isBlank()) {
+            phoneDisplay = (tenant != null && tenant.phoneContact() != null && !tenant.phoneContact().isBlank())
+                    ? tenant.phoneContact().trim()
+                    : "+504 3306-2631";
+        }
         String phoneDigits = phoneDisplay.replaceAll("\\D", "");
         String waLink = phoneDigits.isEmpty() ? "" : "https://wa.me/" + phoneDigits;
         String limitText = isSet ? "2 sets o más" : handoverLimit + " unidades o más";
