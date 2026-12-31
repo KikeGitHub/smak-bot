@@ -430,30 +430,35 @@ public class WhatsAppWebhookController {
                     notificationSenderPort.sendVideo(config, from, videoUrl, "");
                 }
             } else if (images.size() > 1) {
-                // Solicitud de galería completa (2 a 5 fotos / hasta 3 fotos reales)
+                java.util.List<String> captions = (reply.imageCaptions() != null) ? reply.imageCaptions() : java.util.List.of();
+                boolean hasNamedCaptions = !captions.isEmpty() && captions.size() == images.size();
                 notificationSenderPort.sendText(config, from, reply.text());
 
-                boolean carouselDispatched = false;
-                if (!carouselTemplateName.isBlank()) {
-                    java.util.List<NotificationSenderPort.CarouselCard> cards = new java.util.ArrayList<>();
-                    for (int i = 0; i < Math.min(images.size(), 10); i++) {
-                        String imgUrl = images.get(i);
-                        if (imgUrl != null && !imgUrl.isBlank()) {
-                            cards.add(new NotificationSenderPort.CarouselCard(i, imgUrl));
+                if (hasNamedCaptions) {
+                    sendNamedAlbum(config, from, images, captions);
+                } else {
+                    boolean carouselDispatched = false;
+                    if (!carouselTemplateName.isBlank()) {
+                        java.util.List<NotificationSenderPort.CarouselCard> cards = new java.util.ArrayList<>();
+                        for (int i = 0; i < Math.min(images.size(), 10); i++) {
+                            String imgUrl = images.get(i);
+                            if (imgUrl != null && !imgUrl.isBlank()) {
+                                cards.add(new NotificationSenderPort.CarouselCard(i, imgUrl));
+                            }
+                        }
+                        if (cards.size() >= 2) {
+                            log.info("Despachando plantilla carrusel [{}] con {} tarjetas a {}", carouselTemplateName, cards.size(), from);
+                            carouselDispatched = notificationSenderPort.sendCarouselTemplate(
+                                    config, from, carouselTemplateName, carouselTemplateLang, null, cards);
                         }
                     }
-                    if (cards.size() >= 2) {
-                        log.info("Despachando plantilla carrusel [{}] con {} tarjetas a {}", carouselTemplateName, cards.size(), from);
-                        carouselDispatched = notificationSenderPort.sendCarouselTemplate(
-                                config, from, carouselTemplateName, carouselTemplateLang, null, cards);
-                    }
-                }
 
-                if (!carouselDispatched) {
-                    if (!carouselTemplateName.isBlank()) {
-                        log.warn("Plantilla carrusel [{}] no pudo ser enviada. Ejecutando fallback a álbum nativo de WhatsApp.", carouselTemplateName);
+                    if (!carouselDispatched) {
+                        if (!carouselTemplateName.isBlank()) {
+                            log.warn("Plantilla carrusel [{}] no pudo ser enviada. Ejecutando fallback a álbum nativo de WhatsApp.", carouselTemplateName);
+                        }
+                        sendNativeAlbum(config, from, images);
                     }
-                    sendNativeAlbum(config, from, images);
                 }
                 if (videoUrl != null) {
                     notificationSenderPort.sendVideo(config, from, videoUrl, "");
@@ -463,6 +468,21 @@ public class WhatsAppWebhookController {
             }
         } catch (Exception ex) {
             log.error("Error al procesar mensaje WA de {}: {}", from, ex.getMessage(), ex);
+        }
+    }
+
+    private void sendNamedAlbum(WhatsAppConfig config, String to, java.util.List<String> images, java.util.List<String> captions) {
+        for (int i = 0; i < images.size(); i++) {
+            String imgUrl = images.get(i);
+            String caption = (i < captions.size() && captions.get(i) != null && !captions.get(i).isBlank())
+                    ? captions.get(i)
+                    : null;
+            if (imgUrl != null && !imgUrl.isBlank()) {
+                try {
+                    Thread.sleep(120);
+                } catch (InterruptedException ignored) {}
+                notificationSenderPort.sendImage(config, to, imgUrl, caption);
+            }
         }
     }
 

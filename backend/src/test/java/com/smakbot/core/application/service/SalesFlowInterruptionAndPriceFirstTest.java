@@ -575,4 +575,86 @@ class SalesFlowInterruptionAndPriceFirstTest {
         assertTrue(rMilesReal.images().get(0).contains("real_art0005_0.jpg"),
                 "La URL adjunta DEBE ser real_images de Cloudinary y NUNCA wixstatic: " + rMilesReal.images());
     }
+
+    @Test
+    @DisplayName("Multi-producto fotos reales ('ver fotos reales de sillas') envía SOLO modelos con realImages, con nombre de modelo en caption, y separa viñetas de la pregunta con \\n\\n")
+    void testMultiProductRealPhotosAndNewlineFormatting() {
+        // 1. Formato de saltos de línea: viñetas seguidas de pregunta inline o con un solo \n deben quedar con \n\n
+        String glued = "Estas son las sillas disponibles:\n- Silla Miles (Negro)\n- Silla Wynn (Gris) ¿De cuál te gustaría ver la foto real primero?";
+        String formatted = HondurasDeliveryPolicy.sanitizeCustomerReply(glued);
+        assertTrue(formatted.contains("- Silla Wynn (Gris)\n\n¿De cuál te gustaría ver la foto real primero?"),
+                "Debe separar con doble salto de línea la pregunta de cierre tras la lista: " + formatted);
+
+        // 2. Catálogo con 2 sillas CON fotos reales y 1 silla SIN fotos reales
+        Product gamerWithReal = new Product(
+                UUID.randomUUID(), "smak", "ART0001",
+                "Silla Gamer Smak - Giratoria 360° Reclinable", "Silla gamer",
+                new BigDecimal("2200"), new BigDecimal("1899"), 10,
+                "65x65x125 cm", "130 kg", "Negro", "Sillas",
+                List.of("silla", "gamer"),
+                List.of("https://static.wixstatic.com/media/catalog_gamer.png"),
+                List.of("https://res.cloudinary.com/lealtix-media/image/upload/real_art0001_0.jpg"),
+                null, true
+        );
+        Product milesWithReal = new Product(
+                UUID.randomUUID(), "smak", "ART0005",
+                "Silla con Apoya Pies Miles Premium Smak", "Silla Miles",
+                new BigDecimal("3500"), new BigDecimal("2399"), 8,
+                "65x65x120 cm", "130 kg", "Negro", "Sillas",
+                List.of("silla", "miles"),
+                List.of("https://static.wixstatic.com/media/catalog_miles.png"),
+                List.of("https://res.cloudinary.com/lealtix-media/image/upload/real_art0005_0.jpg"),
+                null, true
+        );
+        Product ezriWithoutReal = new Product(
+                UUID.randomUUID(), "smak", "SKM-935-NE",
+                "Silla Ejecutiva Ezri Smak Office", "Silla Ezri",
+                new BigDecimal("2500"), new BigDecimal("1999"), 5,
+                "60x60x115 cm", "120 kg", "Negro", "Sillas",
+                List.of("silla", "ezri"),
+                List.of("https://static.wixstatic.com/media/catalog_ezri.png"),
+                List.of(),
+                null, true
+        );
+
+        TenantRepositoryPort tenantRepo = mock(TenantRepositoryPort.class);
+        ProductRepositoryPort productRepo = mock(ProductRepositoryPort.class);
+        OrderRepositoryPort orderRepo = mock(OrderRepositoryPort.class);
+        SpringDataBotRuleRepository botRuleRepo = mock(SpringDataBotRuleRepository.class);
+        AiSalesAssistantPort mockAi = mock(AiSalesAssistantPort.class);
+        Map<String, ChatSession> localStore = new ConcurrentHashMap<>();
+        ChatSessionRepositoryPort localSessionRepo = new ChatSessionRepositoryPort() {
+            @Override public Optional<ChatSession> findById(String id) { return Optional.ofNullable(localStore.get(id)); }
+            @Override public ChatSession save(ChatSession s) { localStore.put(s.getId(), s); return s; }
+            @Override public void deleteById(String id) { localStore.remove(id); }
+        };
+
+        when(tenantRepo.findById("smak")).thenReturn(Optional.of(new Tenant("smak", "SMAK Muebles", "Honduras", "HNL", "+504 3306-2631", true)));
+        when(productRepo.findActiveByTenant("smak")).thenReturn(List.of(gamerWithReal, milesWithReal, ezriWithoutReal));
+        when(productRepo.findFreshBySku("smak", "ART0001")).thenReturn(Optional.of(gamerWithReal));
+        when(productRepo.findFreshBySku("smak", "ART0005")).thenReturn(Optional.of(milesWithReal));
+        when(productRepo.findFreshBySku("smak", "SKM-935-NE")).thenReturn(Optional.of(ezriWithoutReal));
+        when(botRuleRepo.findByTenantIdOrderByCreatedAtAsc("smak")).thenReturn(List.of());
+        when(mockAi.generateReply(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new AiSalesAssistantPort.AssistantDecision(
+                        "Estas son las sillas con fotos reales.",
+                        CheckoutStep.IDLE, null, false, false, false, false, null,
+                        AiSalesAssistantPort.MessageIntent.FAQ_QUESTION
+                ));
+
+        SalesEngineService engine = new SalesEngineService(
+                tenantRepo, productRepo, orderRepo, localSessionRepo, mockAi,
+                botRuleRepo, null, null, new CheckoutPromptService(null)
+        );
+
+        BotReply r = engine.process(new IncomingMessage("smak", Channel.WHATSAPP, "multi-real-chairs", "ver fotos reales de sillas", null, null));
+        assertEquals(CheckoutStep.IDLE, r.step());
+        assertEquals(2, r.images().size(), "Debe enviar SOLO las 2 sillas que SÍ tienen fotos reales (excluir Ezri sin fotos reales): " + r.images());
+        assertTrue(r.images().stream().noneMatch(url -> url.contains("wixstatic")), "NUNCA debe enviar fotos de catálogo Wix cuando pidieron fotos reales: " + r.images());
+        assertEquals(2, r.imageCaptions().size(), "Cada foto real debe llevar su caption con el nombre del modelo");
+        assertTrue(r.imageCaptions().get(0).contains("Silla Gamer Smak"));
+        assertTrue(r.imageCaptions().get(1).contains("Silla con Apoya Pies Miles Premium Smak"));
+        assertFalse(r.text().contains("Ezri"), "No debe listar modelos sin fotos reales: " + r.text());
+        assertTrue(r.text().contains("\n\n¿Cuál modelo te gustaría cotizar o apartar?"), "La pregunta final debe ir separada con doble salto de línea: " + r.text());
+    }
 }
