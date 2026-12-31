@@ -305,7 +305,7 @@ public final class HondurasOrderValidator {
         if (digits.length() < 7 || digits.length() > 15) {
             return Optional.empty();
         }
-        if (REPEATED_DIGITS.matcher(digits).matches() || "12345678".equals(digits) || "87654321".equals(digits)) {
+        if (REPEATED_DIGITS.matcher(digits).matches() || isTrivialSequentialPhone(digits)) {
             return Optional.empty();
         }
         // Formato amigable XXXX-XXXX para números locales de 8 dígitos o +504 + 8 dígitos
@@ -317,6 +317,16 @@ public final class HondurasOrderValidator {
             return Optional.of(digits.substring(0, 4) + "-" + digits.substring(4));
         }
         return Optional.of(hasPlus ? "+" + digits : digits);
+    }
+
+    private static boolean isTrivialSequentialPhone(String digits) {
+        if (digits == null || digits.isEmpty()) return false;
+        if ("123456789012345".startsWith(digits) || "012345678901234".startsWith(digits)) {
+            return true;
+        }
+        return "87654321".equals(digits)
+                || "9876543210".equals(digits)
+                || "0987654321".equals(digits);
     }
 
     public static boolean isValidHondurasPhone(String raw) {

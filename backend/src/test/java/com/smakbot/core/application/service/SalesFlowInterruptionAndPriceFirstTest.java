@@ -417,4 +417,162 @@ class SalesFlowInterruptionAndPriceFirstTest {
         assertTrue(reply.text().contains("2 unidades disponibles"), "Debe avisar que solo quedan 2 unidades disponibles: " + reply.text());
         assertFalse(reply.text().toLowerCase().contains("mayoreo"), "No debe mencionar especialista de mayoreo: " + reply.text());
     }
+
+    @Test
+    @DisplayName("4 puntos estructurales Adrian: exploración sin pedir nombre, fotos reales en 2 turnos ('de la miles'), consulta '5 piezas? Cuanto?' sin bloquear en HUMAN y preventivo en confirmación + rechazo de 1234567890")
+    void testFourStructuralPointsExplorationRealPhotosWholesaleInquiryAndPreventive() {
+        // 1. Teléfono secuencial 1234567890 rechazado
+        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("1234567890"),
+                "Debe rechazar número secuencial de prueba 1234567890");
+        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("0123456789"));
+        assertFalse(com.smakbot.core.application.engine.HondurasOrderValidator.isValidHondurasPhone("9876543210"));
+
+        // 2. Plantilla FINAL_CONFIRMATION incluye el aviso preventivo oficial de Cargo Expreso y efectivo listo
+        CheckoutPromptService promptSvc = new CheckoutPromptService(null);
+        String finalTemplate = promptSvc.resolveTemplate("smak", CheckoutPromptService.FINAL_CONFIRMATION);
+        assertTrue(finalTemplate.toLowerCase().contains("aproximado") && finalTemplate.toLowerCase().contains("ruta de cargo expreso"),
+                "El preventivo debe aclarar que el tiempo depende de la ruta de Cargo Expreso: " + finalTemplate);
+        assertTrue(finalTemplate.toLowerCase().contains("pendiente de tu teléfono") && finalTemplate.toLowerCase().contains("efectivo listo"),
+                "El preventivo debe pedir estar atento al teléfono y tener el efectivo listo: " + finalTemplate);
+
+        // Configurar catálogo con Silla Gamer y Silla Miles (con foto de catálogo Wix y foto REAL de bodega distinta)
+        Product milesChair = new Product(
+                UUID.randomUUID(),
+                "smak",
+                "ART0005",
+                "Silla con Apoya Pies Miles Premium Smak",
+                "Silla ejecutiva ergonómica con apoyapiés.",
+                new BigDecimal("3500"),
+                new BigDecimal("2599"),
+                8,
+                "65x65x120 cm",
+                "130 kg",
+                "Negro",
+                "Sillas",
+                List.of("silla", "miles", "ejecutiva", "oficina"),
+                List.of(
+                        "https://static.wixstatic.com/media/catalog_miles_1.png",
+                        "https://static.wixstatic.com/media/catalog_miles_2.png"
+                ),
+                List.of("https://res.cloudinary.com/lealtix-media/image/upload/v1797963301/smak/products/real/real_art0005_0.jpg"),
+                null,
+                true
+        );
+
+        TenantRepositoryPort tenantRepo = mock(TenantRepositoryPort.class);
+        ProductRepositoryPort productRepo = mock(ProductRepositoryPort.class);
+        OrderRepositoryPort orderRepo = mock(OrderRepositoryPort.class);
+        SpringDataBotRuleRepository botRuleRepo = mock(SpringDataBotRuleRepository.class);
+        AiSalesAssistantPort mockAi = mock(AiSalesAssistantPort.class);
+        Map<String, ChatSession> localStore = new ConcurrentHashMap<>();
+        ChatSessionRepositoryPort localSessionRepo = new ChatSessionRepositoryPort() {
+            @Override public Optional<ChatSession> findById(String id) { return Optional.ofNullable(localStore.get(id)); }
+            @Override public ChatSession save(ChatSession s) { localStore.put(s.getId(), s); return s; }
+            @Override public void deleteById(String id) { localStore.remove(id); }
+        };
+
+        Tenant smakTenant = new Tenant("smak", "SMAK Muebles", "Honduras", "HNL", "+504 3306-2631", true);
+        when(tenantRepo.findById("smak")).thenReturn(Optional.of(smakTenant));
+        when(productRepo.findActiveByTenant("smak")).thenReturn(List.of(gamerChair, milesChair));
+        when(productRepo.findFreshBySku("smak", gamerChair.sku())).thenReturn(Optional.of(gamerChair));
+        when(productRepo.findFreshBySku("smak", "ART0005")).thenReturn(Optional.of(milesChair));
+        when(botRuleRepo.findByTenantIdOrderByCreatedAtAsc("smak")).thenReturn(List.of());
+        when(orderRepo.countByTenant("smak")).thenReturn(20L);
+        when(orderRepo.existsByOrderNumber(any())).thenReturn(false);
+
+        SalesEngineService engine = new SalesEngineService(
+                tenantRepo, productRepo, orderRepo, localSessionRepo, mockAi,
+                botRuleRepo, null, null, promptSvc
+        );
+
+        String cid = "adrian-e2e-test";
+        String sid = ChatSession.buildId("smak", Channel.WHATSAPP, cid);
+        ChatSession session = new ChatSession(sid, "smak", Channel.WHATSAPP);
+        session.setSelectedSku(gamerChair.sku());
+        session.setCheckout(CheckoutDraft.start(gamerChair, 1, "SMAK-ORD-1021", false));
+        session.setStep(CheckoutStep.NAME);
+        localStore.put(sid, session);
+
+        // 3. Punto 3: "tienes 5 piezas? Cuanto?" es consulta informativa, NO pedido confirmado de mayoreo -> NO bloquea en HUMAN ni altera draft.quantity a 5
+        when(mockAi.generateReply(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new AiSalesAssistantPort.AssistantDecision(
+                        "Sí, tenemos stock para 5 piezas.",
+                        CheckoutStep.HUMAN,
+                        gamerChair.sku(),
+                        false, false, false, false,
+                        new AiSalesAssistantPort.DraftUpdate(gamerChair.sku(), 5, null, null, null, null, null, null, null, null),
+                        AiSalesAssistantPort.MessageIntent.UPDATE_QUANTITY
+                ));
+
+        BotReply r5 = engine.process(new IncomingMessage("smak", Channel.WHATSAPP, cid, "tienes 5 piezas? Cuanto?", null, null));
+        assertNotEquals(CheckoutStep.HUMAN, r5.step(), "Una pregunta sobre 5 piezas NO debe bloquear la sesión en HUMAN: " + r5.text());
+        assertFalse(r5.human(), "No debe activar modo humano ante una simple pregunta");
+        assertTrue(r5.text().contains("1,899"), "Debe responder el precio unitario real: " + r5.text());
+        assertTrue(r5.text().contains("3306-2631"), "Debe informar el contacto de especialista de mayoreo como opción: " + r5.text());
+        assertEquals(1, localStore.get(sid).getCheckout().quantity, "No debe contaminar la cantidad del borrador con 5");
+
+        // 4. Punto 1: Estando en NAME sin datos personales capturados, preguntar por otras opciones de silla sale a IDLE sin repetir "¿cuál es tu nombre completo?"
+        when(mockAi.generateReply(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new AiSalesAssistantPort.AssistantDecision(
+                        "Claro, además de la Silla Gamer tenemos la Silla con Apoya Pies Miles Premium Smak en L.2,599.\n\nPara apartar tu silla, ¿cuál es tu nombre completo (nombre y apellido)?",
+                        CheckoutStep.NAME,
+                        gamerChair.sku(),
+                        false, false, false, false,
+                        null,
+                        AiSalesAssistantPort.MessageIntent.SIDE_QUESTION_IN_CHECKOUT
+                ));
+
+        BotReply rExplore = engine.process(new IncomingMessage("smak", Channel.WHATSAPP, cid, "y tienes alguna otra opcion de silla", null, null));
+        assertEquals(CheckoutStep.IDLE, rExplore.step(), "Exploración sin datos personales debe regresar a IDLE");
+        assertNull(localStore.get(sid).getCheckout(), "Debe limpiar el borrador prematuro mientras el cliente explora opciones");
+        assertFalse(rExplore.text().toLowerCase().contains("nombre completo"),
+                "NO debe acosar pidiendo nombre completo durante exploración: " + rExplore.text());
+
+        // 5. Punto 1b: "me enseñas una foto de esas" adjunta fotos de catálogo de TODAS las sillas disponibles (Gamer + Miles) sin pedir nombre
+        when(mockAi.generateReply(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new AiSalesAssistantPort.AssistantDecision(
+                        "Con gusto te comparto las fotos de nuestras sillas disponibles.",
+                        CheckoutStep.IDLE,
+                        gamerChair.sku(),
+                        true, false, false, false,
+                        null,
+                        AiSalesAssistantPort.MessageIntent.FAQ_QUESTION
+                ));
+
+        BotReply rMultiPhotos = engine.process(new IncomingMessage("smak", Channel.WHATSAPP, cid, "me enseñas una foto de esas", null, null));
+        assertEquals(CheckoutStep.IDLE, rMultiPhotos.step());
+        assertEquals(2, rMultiPhotos.images().size(), "Debe adjuntar 1 foto de cada silla disponible: " + rMultiPhotos.images());
+
+        // 6. Punto 2: Turno 1 "¿tienes fotos reales de alguna?" -> Turno 2 "de la miles" -> DEBE adjuntar realImages de Miles y NUNCA flyers Wix
+        when(mockAi.generateReply(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new AiSalesAssistantPort.AssistantDecision(
+                                "Sí, contamos con fotos reales. ¿De cuál modelo te gustaría ver la foto real?",
+                                CheckoutStep.IDLE,
+                                null,
+                                false, false, false, false,
+                                null,
+                                AiSalesAssistantPort.MessageIntent.FAQ_QUESTION
+                        ),
+                        new AiSalesAssistantPort.AssistantDecision(
+                                "Sí, tengo fotos reales de la Silla con Apoya Pies Miles Premium Smak. Te las comparto para que veas cómo luce en físico.",
+                                CheckoutStep.NAME,
+                                "ART0005",
+                                true, true, false, false,
+                                null,
+                                AiSalesAssistantPort.MessageIntent.FAQ_QUESTION
+                        )
+                );
+
+        BotReply rAskReal = engine.process(new IncomingMessage("smak", Channel.WHATSAPP, cid, "tienes fotos reales de alguna?", null, null));
+        assertEquals(CheckoutStep.IDLE, rAskReal.step());
+
+        BotReply rMilesReal = engine.process(new IncomingMessage("smak", Channel.WHATSAPP, cid, "de la miles", null, null));
+        assertEquals(CheckoutStep.IDLE, rMilesReal.step(), "Seleccionar modelo para ver foto real debe mantenerse en IDLE sin pedir nombre");
+        assertFalse(rMilesReal.text().toLowerCase().contains("nombre completo"),
+                "No debe pedir nombre completo al mostrar fotos reales: " + rMilesReal.text());
+        assertEquals(1, rMilesReal.images().size(), "Debe enviar exactamente la foto REAL de Miles (no las 2 de catálogo Wix)");
+        assertTrue(rMilesReal.images().get(0).contains("real_art0005_0.jpg"),
+                "La URL adjunta DEBE ser real_images de Cloudinary y NUNCA wixstatic: " + rMilesReal.images());
+    }
 }

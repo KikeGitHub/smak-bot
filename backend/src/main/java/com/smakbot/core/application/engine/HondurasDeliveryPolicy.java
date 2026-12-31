@@ -220,13 +220,17 @@ public final class HondurasDeliveryPolicy {
             String customerPhone
     ) {
         String window = estimateDeliveryWindow(deliveryAddress);
-        return "Listo, " + recipientName + ". Tu pedido " + orderNumber
-                + " (" + quantityLabel + " de " + productName + " por " + Money.lempiras(total)
-                + ") quedó confirmado y ya lo estamos preparando para envío gratis con Cargo Expreso.\n\n"
-                + "El tiempo estimado de entrega en tu zona es " + window
-                + " (ten en cuenta que es una fecha aproximada sujeta a la ruta de Cargo Expreso, por lo que no se garantiza un día exacto). "
-                + "El repartidor te llamará al " + customerPhone + " antes de llegar.\n\n"
-                + "Quedamos a tu entera disposición ante cualquier duda.";
+        return "Muchas gracias, " + recipientName + ". Tu pedido " + orderNumber + " ha quedado registrado.\n\n"
+                + "- Producto: " + quantityLabel + " de " + productName + "\n"
+                + "- Total a pagar contra entrega: " + Money.lempiras(total) + " (Envío gratis)\n"
+                + "- Dirección: " + deliveryAddress + "\n"
+                + "- Teléfono: " + customerPhone + "\n"
+                + "- Entrega estimada: " + window + "\n\n"
+                + "Aviso importante para tu entrega:\n"
+                + "- El tiempo de " + window + " es aproximado y depende de la ruta de Cargo Expreso (no se maneja día ni hora exacta).\n"
+                + "- Por favor mantente pendiente de tu teléfono, ya que el repartidor de Cargo Expreso te llamará antes de llegar.\n"
+                + "- Te recomendamos tener el efectivo listo (o encargarlo con alguien de confianza en casa si vas a salir) para recibir tu pedido sin inconvenientes.\n\n"
+                + "Cualquier consulta sobre tu envío, escríbenos por este mismo chat.";
     }
 
     /**
