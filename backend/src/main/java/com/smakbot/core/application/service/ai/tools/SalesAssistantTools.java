@@ -105,9 +105,10 @@ public class SalesAssistantTools {
             }
             // 2. Complementar con SQL directo si aplica (respetando exclusión de sillón/ruedas en búsquedas de sillas de oficina)
             String normQ = normalize(cleanQuery);
-            boolean officeChairQuery = normQ.contains("oficina") || normQ.contains("ejecutiv") || normQ.contains("silla");
+            String combinedNorm = (normQ + " " + normalize(cleanCategory)).trim();
+            boolean officeChairQuery = combinedNorm.contains("oficina") || combinedNorm.contains("ejecutiv") || combinedNorm.contains("silla");
             for (ProductEntity p : matches) {
-                if (officeChairQuery && isExcludedFromOfficeChairSearch(normalize(p.getName()), normQ)) {
+                if (officeChairQuery && isExcludedFromOfficeChairSearch(normalize(p.getName()), combinedNorm)) {
                     continue;
                 }
                 if (p.getStock() > 0) merged.putIfAbsent(p.getSku(), p);
@@ -395,7 +396,8 @@ public class SalesAssistantTools {
                 continue;
             }
             // Excluir sillones reclinables, bancos/taburetes y sillas de ruedas cuando buscan sillas de oficina/ejecutivas/hogar
-            if (isExcludedFromOfficeChairSearch(hayName, normQuery)) {
+            String combinedQueryNorm = (normQuery + " " + normCategory).trim();
+            if (isExcludedFromOfficeChairSearch(hayName, combinedQueryNorm)) {
                 continue;
             }
 
@@ -441,7 +443,7 @@ public class SalesAssistantTools {
         if (!asksChairsOrOffice) {
             return false;
         }
-        if (normProductName.contains("sillon") && !normQuery.contains("sillon")) {
+        if (normProductName.contains("sillon") && !normProductName.contains("ejecutiv") && !normQuery.contains("sillon")) {
             return true;
         }
         if ((normProductName.contains("banco") || normProductName.contains("taburete"))

@@ -452,9 +452,20 @@ public class OpenAiSalesAssistantAdapter implements AiSalesAssistantPort {
         List<Product> safeCatalog = catalog != null ? catalog : List.of();
         String normQ = normalize(query);
         String normCat = normalize(category);
+        String combinedNorm = (normQ + " " + normCat).trim();
+        boolean asksChairs = combinedNorm.contains("silla") || combinedNorm.contains("oficina") || combinedNorm.contains("ejecutiv");
         List<Map<String, Object>> items = new ArrayList<>();
         for (Product p : safeCatalog) {
             if (!p.active()) continue;
+            String normName = normalize(p.name());
+            if (asksChairs) {
+                if (normName.contains("ruedas") && !combinedNorm.contains("rueda")) continue;
+                if (normName.contains("sillon") && !normName.contains("ejecutiv") && !combinedNorm.contains("sillon")) continue;
+                if ((normName.contains("banco") || normName.contains("taburete"))
+                        && !combinedNorm.contains("banco") && !combinedNorm.contains("taburete") && !combinedNorm.contains("tolix")) {
+                    continue;
+                }
+            }
             String hay = normalize(p.name() + " " + p.description() + " " + p.category() + " " + p.sku()
                     + " " + String.join(" ", p.keywords()));
             if (!normCat.isEmpty() && !normalize(p.category()).contains(normCat) && !normalize(p.name()).contains(normCat)) {

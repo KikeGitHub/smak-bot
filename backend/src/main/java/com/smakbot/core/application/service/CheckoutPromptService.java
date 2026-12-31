@@ -172,7 +172,7 @@ public class CheckoutPromptService {
                     "Resumen y Confirmación",
                     "Confirmación final de pedido registrado",
                     "Mensaje final enviado al cliente una vez que confirma y la orden se guarda en BD.",
-                    "Muchas gracias, {nombre}. Tu pedido {orden} ha quedado registrado.\n\n- Producto: {cantidad} de {producto}\n- Total a pagar contra entrega: {total} (Envío gratis)\n- Dirección: {direccion}\n- Teléfono: {telefono}{nota_whatsapp}\n- Entrega estimada: {ventana}\n\nCualquier consulta sobre tu envío, escríbenos por este mismo chat.",
+                    "Muchas gracias, {nombre}. Tu pedido {orden} ha quedado registrado.\n\n- Producto: {cantidad} de {producto}\n- Total a pagar contra entrega: {total} (Envío gratis)\n- Dirección: {direccion}\n- Teléfono: {telefono}{nota_whatsapp}\n- Entrega estimada: {ventana}\n\nAviso importante para tu entrega:\n- El tiempo de {ventana} es aproximado y depende de la ruta de Cargo Expreso (no se maneja día ni hora exacta).\n- Por favor mantente pendiente de tu teléfono, ya que el repartidor de Cargo Expreso te llamará antes de llegar.\n- Te recomendamos tener el efectivo listo (o encargarlo con alguien de confianza en casa si vas a salir) para recibir tu pedido sin inconvenientes.\n\nCualquier consulta sobre tu envío, escríbenos por este mismo chat.",
                     List.of("{nombre}", "{orden}", "{cantidad}", "{producto}", "{total}", "{direccion}", "{telefono}", "{nota_whatsapp}", "{ventana}")
             ),
 
